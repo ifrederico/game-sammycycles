@@ -1,0 +1,35 @@
+{
+  "name": "sammy-cycles",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A pixel-art bicycle game with two rides. Fly over the hills of San Francisco with one button, or ride out through New York with twelve bikes and a baguette.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:browser": "node tools/browser-check.ts",
+    "sim": "node tools/sim.ts",
+    "docs": "node tools/physics-doc.ts",
+    "art": "node tools/preview-art.ts",
+    "icons": "node tools/make-icons.ts",
+    "audio": "node tools/audio/render.ts"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
