@@ -1,7 +1,10 @@
 import { clamp01, smoothstep } from '../../utils/Math.ts';
 import { hash2 } from '../../utils/Random.ts';
-import { GREEN, PAPER, type Place } from './Place.ts';
+import { piers, reflections } from './Piers.ts';
+import { GREEN, PAPER, type Bridge, type Place } from './Place.ts';
 import { LAP, PPM, type View } from './View.ts';
+
+const BRIDGE: Bridge = { towers: 4, tower: 'gg-tower', top: 18.2, sag: 12, side: 4, pylon: 10.4, cable: 0xc9472f, hang: 3 };
 
 /** How high the sea of cloud stands, 0 to 1, by metres into the place. It leaves the first shore and one window for the freighter open. */
 const TIDE = [[138, 0], [225, 1], [350, 1], [410, 0.16], [480, 0.16], [560, 1]] as const;
@@ -29,10 +32,10 @@ const WALK = 22;
 const metresAt = (v: View, x: number): number => x / (PPM * v.layer.parallax) - v.leg.x0;
 
 /**
- * One row of drifting banks, `depth` pixels under the horizon. Rows closer to the eye lie lower, are bigger and move faster.
- * Where the tide goes out they sink and thin.
+ * One row of drifting banks, about `depth` pixels under the horizon: no two of them lie at the same height, or one would see the rows. Those
+ * closer to the eye lie lower and move faster. Where the tide goes out they sink and thin.
  */
-const banks = (v: View, row: number, step: number, depth: number, speed: number, floor: number, wide = 1): void => {
+const banks = (v: View, row: number, step: number, depth: number, speed: number, floor: number, wide = 1, uneven = 3): void => {
   const drift = Math.round(v.time * speed);
   const a = Math.floor((v.left - drift - 160) / step);
   const z = Math.ceil((v.left - drift + v.width + 160) / step);
@@ -44,8 +47,17 @@ const banks = (v: View, row: number, step: number, depth: number, speed: number,
     const up = smoothstep(floor, floor + 0.3, tide(v, metresAt(v, x)));
     if (up < 0.04) continue;
     const swell = Math.sin(v.time * 0.5 + k * 1.7) * 1.6;
-    v.b.pen().fog(v.fog * wide).alpha(up).glow(0.28).above();
-    v.put(`gg-bank-${(h >>> 8) % 4}`, x, horizon - depth - (1 - up) * 18 + swell, ((h >>> 5) & 1) === 1);
+    const lie = horizon - depth - ((h >>> 12) % 5 - 2) * uneven - (1 - up) * 18 + swell;
+    const flip = ((h >>> 5) & 1) === 1;
+    // It thins out quickly: half a bank over dark water is a stain.
+    const there = Math.min(1, up * 1.6);
+    v.b.pen().fog(v.fog * wide).glow(0.28).above();
+    // Where one bank ends and the next has not begun, a thin sheet still lies on the water.
+    v.b.alpha(there * 0.5);
+    v.put(`gg-veil-${h & 1}`, x + step * 0.5 + Math.sin(v.time * 0.2 + k) * 6, lie - 3, flip);
+    v.b.alpha(there);
+    // Far away the small ones, close to us the large ones.
+    v.put(`gg-bank-${Math.min(3, (row > 2 ? 1 : 0) + (h >>> 8) % 3)}`, x, lie, flip);
   }
   v.b.pen().fog(v.fog);
 };
@@ -100,6 +112,9 @@ const back = (v: View): void => {
   const sea = v.row - v.water;
   v.b.pen().fog(v.fog * 0.6).above().alpha(clamp01(v.river * 9));
   v.sights([['gg-fort', 26], ['gg-headland', landfall(v)]], 280, (what, x) => v.put(what, x, sea - 12));
+  // The fog lies on the water, and on whatever is mirrored in it.
+  reflections(v, BRIDGE);
+  v.b.fog(v.fog);
   banks(v, 0, 118, 16, 4, 0.05);
   v.sights([['gg-masts', 250]], 400, (what, x, m) => {
     v.b.pen().fog(v.fog * 0.8).above();
@@ -129,7 +144,7 @@ const back = (v: View): void => {
   banks(v, 1, 134, 48, 8, 0.18, 0.7);
   banks(v, 2, 150, 88, 13, 0.34, 0.45);
   // On a phone held upright one sees far down.
-  for (let row = 3, depth = 132; v.water + depth < v.r.viewH + 74; row++, depth += 44) banks(v, row, 150, depth, 13 + (row - 2) * 5, 0.34, 0.3);
+  for (let row = 3, depth = 134; v.water + depth < v.r.viewH + 84; row++, depth += 42 + ((row * 5) % 4) * 6) banks(v, row, 168 + (row % 3) * 17, depth, 13 + (row - 2) * 5, 0.34, 0.3, 6);
 };
 
 const mid = (v: View): void => {
@@ -147,6 +162,7 @@ const mid = (v: View): void => {
 };
 
 const street = (v: View): void => {
+  piers(v, BRIDGE, 0xffffff);
   // Shreds of cloud between the piers, under the deck.
   if (!v.calm) {
     const drift = Math.round(v.time * 26);
@@ -198,7 +214,7 @@ export const GOLDEN_GATE: Place = {
     name: 'SUNRISE',
     sky: [0x5877b0, 0x9a8dbe, 0xe79ba4, 0xfbb988, 0xffe6ac],
     light: [1.05, 0.92, 0.83], lift: [0.03, 0.012, 0.03], haze: 0xf9c29a, fog: [0.44, 0.36, 0.22, 0.04],
-    sun: [0.66, 0.78, 21, 1], sunColor: 0xfff6d6, halo: 0xffcf82, moon: [0.2, 0.2, 8, 0], stars: 0,
+    sun: [0.72, 0.78, 21, 1], sunColor: 0xfff6d6, halo: 0xffcf82, moon: [0.2, 0.2, 8, 0], stars: 0,
     windows: 0.12, neon: 0.3, lamps: 0.12, water: 0x44597f, glint: 0xffe6ae, sparkle: 1,
     cloud: [1.04, 0.8, 0.72], clouds: 0.6, hero: [1.06, 0.98, 0.9], rim: [0.08, 0.04, 0], night: 0, ground: [-8, -18, -6],
   },
@@ -206,7 +222,7 @@ export const GOLDEN_GATE: Place = {
   weather: { clear: 8, fog: 2, wind: 1 },
   strewn: { leaves: 0, scraps: 0.02, leaf: GREEN, scrap: PAPER },
   water: 'river',
-  bridge: { towers: 4, tower: 'gg-tower', top: 18.2, sag: 12, side: 4, pylon: 10.4, cable: 0xc9472f, hang: 3 },
+  bridge: BRIDGE,
   cars: ['ride-convertible', 'ride-taxi-sf', 'ride-woody'],
   scenery: { far, back, mid, street },
 };

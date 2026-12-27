@@ -4,6 +4,7 @@ import { Session } from '../src/game/Session.ts';
 import { BicyclePhysics } from '../src/physics/BicyclePhysics.ts';
 import { PHYSICS_DT } from '../src/physics/PhysicsConfig.ts';
 import { BAY_BRIDGE, GOLDEN_GATE, STAGES, TOUR } from '../src/world/Stages.ts';
+import { waterOf } from '../src/world/Track.ts';
 import { DIVE, NONE, course, rideCourse } from './helpers.ts';
 import { casual } from './riders.ts';
 
@@ -64,7 +65,8 @@ describe('course generation', () => {
   it('settles where a bridge stands before anybody can see it', () => {
     const { track, gen } = course(4);
     const plans = new Map<number, number>();
-    for (let x = 0; x < 9000; x += 20) {
+    // A neighborhood is a little longer than its plan: it ends behind its biggest hill.
+    for (let x = 0; x < 10_500; x += 20) {
       gen.update(x, true);
       for (const l of track.legs) {
         if (plans.has(l.x0)) expect(l.plan).toBe(plans.get(l.x0));
@@ -72,6 +74,87 @@ describe('course generation', () => {
       }
     }
     expect(plans.size).toBeGreaterThan(10);
+  });
+
+  it('throws nobody up steeply where he is fastest: off the biggest hill of a neighborhood and into the next one', () => {
+    for (const seed of [4, 11, 23]) {
+      const { track, gen } = course(seed);
+      let seen = 0;
+      for (let x = 0; x < 15_500; x += 20) {
+        gen.update(x, true);
+        for (const e of gen.log.slice(seen)) {
+          // Bridges are climbed onto.
+          if ((e.name !== 'crown' && e.name !== 'arrival') || STAGES[e.stage]!.surface === 'bridge') continue;
+          for (let at = e.x0; at < e.x1; at += 0.5) expect(track.ground.slope(at), `${e.name} of ${STAGES[e.stage]!.name} at ${at.toFixed(0)} m`).toBeLessThan(Math.tan((30.5 * Math.PI) / 180));
+        }
+        seen = gen.log.length;
+      }
+      expect(gen.log.filter((e) => e.name === 'crown').length).toBeGreaterThan(15);
+    }
+  });
+
+  it('ends every neighborhood with a leap over the border, and is quiet before it: one long slope, and nothing else', () => {
+    let quiet = 0;
+    for (const seed of [4, 11, 23, 42]) {
+      const { track, gen } = course(seed);
+      let last: (typeof gen.log)[number] | undefined;
+      let seen = 0;
+      for (let x = 0; x < 18_000; x += 20) {
+        gen.update(x, true);
+        for (const e of gen.log.slice(seen)) {
+          if (last?.name === 'crown') {
+            expect(e.name, `behind the last hill of ${STAGES[last.stage]!.name}`).toBe('arrival');
+            expect(e.stage).toBe((last.stage + 1) % TOUR);
+          }
+          last = e;
+          if (e.name !== 'crown' || STAGES[e.stage]!.last) continue;
+          quiet++;
+          let [from, top, ramps] = [e.x0, e.x0, 0];
+          for (let at = e.x0; at < e.x1; at += 0.5) {
+            if (track.ground.y(at) > track.ground.y(top)) top = at;
+            if (track.ground.slope(at) <= 0 && track.ground.slope(at + 0.5) > 0) [from, ramps] = [at, ramps + 1];
+          }
+          // Two and a half seconds and more downhill, for whoever is fast.
+          expect(from - top, `${STAGES[e.stage]!.name} at ${e.x0.toFixed(0)} m`).toBeGreaterThan(90);
+          expect(ramps).toBe(1);
+        }
+        seen = gen.log.length;
+      }
+    }
+    expect(quiet).toBeGreaterThan(15);
+  });
+
+  it('leaves out the moment of no neighborhood, however long the pieces before it were', () => {
+    for (const seed of [4, 11, 23, 42, 7919, 15838]) {
+      const { gen } = course(seed);
+      const told = new Set<string>();
+      let place = 0;
+      let seen = 0;
+      for (let x = 0; x < 9500; x += 20) {
+        gen.update(x, true);
+        for (const e of gen.log.slice(seen)) {
+          if (e.name === 'arrival') place++;
+          // Where it is the peak as well, it goes by that name.
+          if (e.name === 'signature' || (e.name === 'crown' && STAGES[e.stage]!.last)) told.add(`${place} ${STAGES[e.stage]!.name}`);
+        }
+        seen = gen.log.length;
+      }
+      expect(told.size, `course ${seed}: ${[...told].join(', ')}`).toBeGreaterThanOrEqual(place);
+    }
+  });
+
+  it('leaves less room to come down in from the second lap on', () => {
+    /** The middle one of all long slopes: how steep. */
+    const slope = (d: number): number => {
+      const { track, gen } = course(7, { difficulty: () => d, intro: false });
+      const steep: number[] = [];
+      for (let x = 0; x < 7000; x += 20) {
+        gen.update(x, true);
+        for (const s of track.ground.spans) if (!s.gap && s.x0 >= x && s.x0 < x + 20 && s.w > 6 && s.slope(s.x0 + s.w / 2) < -0.3) steep.push(-s.slope(s.x0 + s.w / 2));
+      }
+      return steep.sort((a, b) => a - b)[steep.length >> 1]!;
+    };
+    expect(slope(2.2)).toBeGreaterThan(slope(1) * 1.15);
   });
 
   it('has the river there before the bridge comes into the picture, and for as long as the ride stays', () => {
@@ -178,7 +261,10 @@ describe('every course can be ridden', () => {
         for (const f of track.features) {
           if (f.kind !== 'gap' || f.data === 3) continue;
           const s = track.ground.find((f.x0 + f.x1) / 2);
-          expect([s.lake, s.y(s.x0) - s.bottom > 6.9], `seed ${seed} at ${f.x0.toFixed(0)} m`).toEqual([f.data === 2, f.data !== 2]);
+          // In the cut through the quay he is in the water long before he is at the bottom of it.
+          const cut = f.data === 1 && STAGES[track.legAt(f.x0).stage]!.surface !== 'bridge';
+          expect([s.lake, s.y(s.x0) - s.bottom > 6.9], `seed ${seed} at ${f.x0.toFixed(0)} m`).toEqual([f.data === 2, f.data !== 2 && !cut]);
+          if (cut) expect(s.bottom, `seed ${seed} at ${f.x0.toFixed(0)} m`).toBeCloseTo(waterOf(f), 5);
           seen.add(`${f.data}`);
         }
       }

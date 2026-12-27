@@ -35,7 +35,8 @@ static web host will do, in any sub-folder. Installing the game and playing it o
 ## How to ride
 
 1. **Hold** on the way down. Sammy crouches and the hill pulls harder.
-2. **Let go** at the bottom. The speed carries you up and over the top, into the air.
+2. **Let go** at the bottom. The speed carries you up and over the top, into the air. Right at the lowest point the hill gives you a
+   little push on top. Hold on into the climb, and his legs will feel it.
 3. **Hold** again in the air to come down on the next slope. If your path matches the hill, it is a **perfect** landing: you
    keep all your speed and get a little on top.
 
@@ -43,19 +44,33 @@ Not every hill needs a press. **With enough speed, stay off the button and Sammy
 picture opens up so that you can see where he is going. Hold to come down earlier. Every hill you fly over is worth points and keeps
 the combo alive.
 
-Perfect landings in a row multiply every point: 2 for ×1.5, 4 for ×2, 6 for ×3, 10 for ×5, 20 for ×10. Landing hard against a hill
-shakes him and ends the row, and at a mad speed it throws him off. The results say what his last fall was.
+Good landings in a row multiply every point: 2 for ×1.5, 4 for ×2, 6 for ×3, 8 for ×4, 10 for ×5, and that is as far as good landings alone will go.
+**The other half is for whoever dares: a flip that you land doubles the multiplier**, for itself and for the next five perfect landings. The number and your points
+are pink for so long, and five pink pips under it count down until it is over. Another flip fills them up again. A perfect landing counts as one in the row, and every full turn of a flip as three: a
+double flip is worth six of them, and eight times the points of a single one. **A boost that you light on the ramp**, just before the wheels leave the road, makes
+the perfect landing after it count twice, in the row and in points. The rings on the road are blue then.
+Landing hard against a hill shakes him and ends the row. If he had turned a flip, he keeps half of it. A fall always takes the whole row.
+**A long row brings a lost helmet back**: the first one of a ride takes thirty, the next one ninety more, then two hundred and seventy more, for everybody alike. As long as one
+is missing, ten pips under the number count towards it, except while the pink ones are there. A golden bell is worth ten in the row.
+The results say what his last fall was. A ride that has more points than any before it is a new best as well, even if it did not go as far. Every neighborhood keeps a best of its own, too, the longest jump of Russian Hill or the longest row of the Golden Gate, and one line says so when you
+have beaten one, or all but.
 
 The game explains itself in one line, *HOLD TO DIVE. LET GO TO FLY.*, at the start of your very first ride, and then stays quiet. Each of
-the other buttons gets a ring of light around it once, on a hill where it does you good. On a keyboard the keys are shown once instead.
+the other buttons gets a ring of light around it, on a hill where it does you good, once a ride at most and only until you have used it. On
+a keyboard the keys are shown once instead.
+
+**The helmet you lost waits for you.** Where your last ride ended, from 300 m on, a letter carrier stands on the pavement of the next one, holds
+Sammy's helmet up high and throws it to him as he rides or flies past. If one is missing, it goes back into the row. If not, it is worth
+1,000 points, times whatever the row is worth. There is nothing to press, once a ride, and it is the same for everybody.
 
 **Nothing on the road can hurt Sammy.** Only a bad landing, going over on one wheel, or falling into a hole can. Bad
-landings add up. When he sees stars, the next one throws him off, and a beautiful flight or two bring him round
-again. From the second lap on everything goes a little faster. Green strokes on
+landings add up. When he sees stars, his helmet sits askew and his front wheel shakes, and the next hard one throws him off; a small one never does. A beautiful flight or two bring him round
+again. From the fourth neighborhood on everything goes a little faster, never more than a third, and from the second lap on the slopes one comes down on get shorter and steeper. Green strokes on
 the kerb and a row of white posts lead up to every hole, and the board on the last one says which way: up and over.
 
 **One wheel.** Hold `←` on the road and the front wheel comes up; hold `→` and the back wheel does. The meters count up under
-the bike and are paid out in points when the wheel is down again. And **one wheel fills the boost**, meter by meter, the front one
+the bike and are paid out in points when the wheel is down again: five for a meter on level footing, eight on the front wheel, and
+up to seventy-five times as much for a meter close to the edge. Whoever holds on longer gets far more than whoever only dabs. And **one wheel fills the boost**, meter by meter, the front one
 half as fast again as the back one. It costs a little speed. After a second the bike starts to go over. Sammy rows with his arms, the
 bike rattles faster and faster, the meters turn red, and on a phone so does the button under your thumb: let go for a moment and pull
 again to catch it. Hold on for too long, and he lands on his bottom, or goes over the handlebars. In the air the same two keys turn
@@ -84,7 +99,7 @@ Menus work with arrows, mouse, touch (tap to pick, swipe to move a list) and gam
 
 | Ride | |
 | --- | --- |
-| **The Hills**, San Francisco | Three helmets, all of the city. A fall costs a helmet. Thirty perfect landings in a row bring one back, and so does a golden bell. |
+| **The Hills**, San Francisco | Three helmets, all of the city. A fall costs a helmet. A long row of good landings brings one back, thirty for the first one and more each time, and so does whoever has found the one you lost last time. |
 | **The Ride Out**, New York | Twelve bikes from a red light in Harlem to the river, and one evening after the other. |
 
 Both hang on the title as a picture. One tap, and off he goes.
@@ -110,15 +125,21 @@ pedals on his own. What the thumb does is this:
 A tap is short and still, with the thumb that steers or with the other one. A thumb that slides only steers and never hits anybody.
 
 What lies on the road is there to be picked up: a baguette, a rolled newspaper, an umbrella, a fish, a swimming noodle. Whoever is quicker
-than the others can take theirs. Nobody gets hurt, they sit down on the road and look surprised. When enough of them go up on one
-wheel together, the whole block does. Who comes to the river far enough in front may ride again on the next evening, which is a little
-faster and wilder, with other streets and other people at the front.
+than the others can take theirs: wait for the raised hand and answer it. Whoever does not loses speed and boost. Whoever swings at thin air loses speed, and may lose what he
+holds as well. Whoever wobbles is about to go down. When Sammy falls the others ride on, and only the last three wait for him. Nobody gets hurt, they sit down on the road and look surprised, and now and then they slide into the next one and take him along.
+When enough of them go up on one wheel together, the whole block does. Who comes to the river far enough in front may ride again on the next
+evening, which is a little faster and wilder, with other streets and other people at the front. From the seventh on every evening belongs to
+one of the crew: whoever comes in ahead of them goes on, and the first time gets their color to wear.
+
+At the red light everything works already, on the spot: slide, tap, pull and push, and see who joins in.
 
 After a ride over the hills its best jump plays again behind the results. **Watch** shows it without them, **Save picture** keeps it.
 
-30 goals, on both rides, unlock paint, frames, wheels, jackets, helmets, bags, hair colors, kinds of weather and four more ways to see the city:
+43 goals, on both rides, unlock paint, frames, wheels, jackets, helmets, bags, hair colors, kinds of weather and four more ways to see the city:
 Pocket Edition (four greens), Night Ride (neon), CRT Edition and Monochrome. In the locker Sammy and his city try on everything, also
-what has not been earned yet. None of it changes how the bike rides.
+what has not been earned yet. None of it changes how the bike rides. Most trophies of the hills have further steps, up to seven: the small
+squares beside the name say how many are done, and the line below says what comes next. A ride over the hills brings three trophies at most, and one step of each.
+What you have earned beyond that is not lost: it comes with your next rides. A ride in which you press nothing brings none.
 
 ![The ten neighborhoods, from early morning on Russian Hill to dawn at Fisherman's Wharf](docs/screenshots/02-neighborhoods.png)
 
@@ -133,7 +154,7 @@ what has not been earned yet. None of it changes how the bike rides.
 
 The ride out:
 
-![On one wheel with the crew: at the river in the sunset, and with the whole block in the first streets](docs/screenshots/14-ride-out.png)
+![The ride out: on one wheel with the crew in the first streets, and first at the river](docs/screenshots/14-ride-out.png)
 
 Sammy's outfits:
 
@@ -146,8 +167,8 @@ And some of the people and animals to meet on the way:
 ## Settings worth knowing
 
 There are six: *music*, *sound*, *speed in* km/h or mph, *reduced effects*, *full screen* (or *install*, where only that gives the game all of
-the glass) and *erase progress*. *Reduced effects* means no blur, no shaking, no flashes, no buzz, fewer particles and nothing passing in
-front of the picture. Until somebody touches that switch it follows the device. Menus and results are
+the glass) and *erase progress*. *Reduced effects* means no blur, no shaking, no flashes, no buzz, fewer particles, nothing passing in
+front of the picture, and a camera that stays where it is when he falls. Until somebody touches that switch it follows the device. Menus and results are
 also spoken to screen readers. The game thins out particles and, if it must, lowers its resolution when a device cannot keep
 up, and goes back when it can.
 
@@ -199,7 +220,7 @@ A few more tools that helped to build the game:
 | `node tools/film.ts out.mp4 7:77:10 1:551:8:rain:5` | films the running game with sound: neighborhood 0–9, course, seconds, weather, seconds to ride before |
 | `node tools/pop-check.ts --tour` | rides through the whole city without a browser and lists everything that appears, vanishes or jumps in the middle of the picture |
 | `npm run audio` | renders all sounds again (needs [ffmpeg](https://ffmpeg.org)) |
-| `node tools/audio/listen.ts http://localhost:5173/ out york:3:GOOD hills:0` | listens to whole rides as a player hears them, in half a minute each, and measures how loud they are and what can be heard over the music |
+| `node tools/audio/listen.ts http://localhost:5173/ out york:3:GOOD hills:0` | listens to whole rides as a player hears them, in half a minute each, and measures how loud they are and what can be heard over the music. `deeds:0` flies every deed of the hills over and over and says how big the answer to it is |
 | `node tools/audio/curves.ts out.png out` | draws how loud all of these rides are from beginning to end |
 | `npm run icons` | draws the app icons |
 | `tools/gallery.sh` | takes the pictures on this page again (needs the dev server and ffmpeg) |
@@ -243,7 +264,8 @@ The art guide is in [docs/ART.md](docs/ART.md).
 
 The twelve songs (seven for the hills, five for the parts of the ride out), the city sounds and all effects are synthesised by the scripts in
 `tools/audio/`; there are no samples from elsewhere. Every song has three parts: a bed that always plays, and a beat and a melody that join in as the ride gets faster
-and the combo grows. In New York the band has another plan for every evening. Landings and stars play notes of the chord that is sounding, on the beat. Buskers, engines, dogs, cable
+and the combo grows. In New York the band has another plan for every evening. Landings and stars play notes of the chord that is sounding, on the beat, and with every perfect
+landing in a row they climb. Buskers, engines, dogs, cable
 cars, sea lions and boats have a place on the street and are heard from there. If a sound cannot be loaded, or the browser has no audio, the game
 plays on without it.
 

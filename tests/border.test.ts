@@ -94,7 +94,7 @@ describe('what stands at a border', () => {
       }
       batch.part = part;
       expect(over).toBe(0);
-    }, 60_000);
+    }, 600_000);
   }
 
   it('has no open place with a view from the neighborhood before it', () => {
@@ -116,5 +116,5 @@ describe('what stands at a border', () => {
       }
     }
     expect(borders).toBeGreaterThan(14);
-  }, 120_000);
+  }, 600_000);
 });

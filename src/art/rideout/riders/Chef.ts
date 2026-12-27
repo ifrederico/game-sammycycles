@@ -5,7 +5,7 @@ import { ears, faceOn, noggin, spotX, type Touch } from './Globe.ts';
 import { ADULT, CITY_BIKE, DARK, GOLD, RX, RY, cloth, faceTone, headX, headY, skull, wear } from './Heads.ts';
 import { combed, grows, lugs } from './Nape.ts';
 import type { Pose, Rig } from './Rig.ts';
-import { OTHER, grasps, feet, rears, slides, thrown, type Thrown } from './Thrown.ts';
+import { grasps, feet, rears, slides, thrown, type Thrown } from './Thrown.ts';
 import { WAIT } from './Wait.ts';
 
 /** Chef: a hat as tall as his back, a moustache with a will of its own, and tomorrow's bread in the pannier. The bread comes first. */
@@ -404,7 +404,7 @@ export const chef: Cast = {
     grasps(r, p, pose, n);
     if (pose === 'hitL' || pose === 'hitR') thrown(r, pose === 'hitL' ? -1 : 1, HIT[n]!);
   },
-  holds: (pose, n) => (pose === 'hitR' ? OTHER[n]! : pose === 'cheer' ? { behind: true } : null),
+  holds: (pose) => (pose === 'cheer' ? { behind: true } : null),
   scene: (r, p, pose, n) => {
     if (pose === 'hitL' || pose === 'hitR') hit(r, p, pose === 'hitL' ? -1 : 1, n);
     else if (pose === 'fall') fall(r, p, n);

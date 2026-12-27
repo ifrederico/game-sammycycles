@@ -4,6 +4,7 @@ import { Bitmap, MAT, mix } from './Bitmap.ts';
 import { TINY, paintText } from './Font.ts';
 import { C, R, type Ramp } from './Palette.ts';
 import { BURROWS } from './under/Burrows.ts';
+import { DENS } from './under/Dens.ts';
 import { drawFinds } from './under/Finds.ts';
 import { HOMES } from './under/Homes.ts';
 import { HEAD, barrel, folk, shelf } from './under/Kit.ts';
@@ -428,6 +429,7 @@ export const ROOMS: Readonly<Record<string, (f: number) => Bitmap>> = {
   ...CITY_ROOMS,
   ...HOMES,
   ...BURROWS,
+  ...DENS,
 };
 
 /** Pictures of the big wheel before it looks the same again. */

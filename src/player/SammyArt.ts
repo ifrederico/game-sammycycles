@@ -138,6 +138,9 @@ export interface SammyPose {
   /** Rows from the middle of the bicycle down to the lake they are in, and how far a ring has run away from him on it. */
   water: number;
   ring: number;
+  /** It is no water but the stones in a pit: no foam. All that is left of him there are his eyes in the dark, so far open (0..1). */
+  stones: boolean;
+  eyes: number;
 }
 
 /** Locks that hang out from under the helmet, and joints in each. */
@@ -149,7 +152,7 @@ export const createSammyPose = (): SammyPose => ({
   bagSwing: 0, rock: 0, cheer: 0, loose: 0, blink: false, mood: 0, stretch: 0, focus: 0, sit: 0, stand: 0, glance: 0,
   tip: 0, sway: 0, flat: false, bagSlide: 0, wave: 0, waveX: 0, waveY: 0, both: 0, bothX: 0, bothY: 0, kick: 0, kickX: 0, kickY: 0, kickFar: 0, kickFarX: 0, kickFarY: 0, lag: 0, slow: false, sweat: 0, drip: 0, dizzy: false, round: 0,
   hair: new Float32Array(HAIR_LOCKS * HAIR_POINTS * 2),
-  gust: 0, flap: 0, duck: 0, tuck: 0, shimmy: 0, roll: 0, toil: 0, hop: 0, long: 0, apart: 0, riderX: 0, riderY: 0, riderAngle: 0, bikeX: 0, bikeY: 0, posed: 0, road: 0, rise: 0, gap: 0, hold: 0, water: DRY, ring: 0,
+  gust: 0, flap: 0, duck: 0, tuck: 0, shimmy: 0, roll: 0, toil: 0, hop: 0, long: 0, apart: 0, riderX: 0, riderY: 0, riderAngle: 0, bikeX: 0, bikeY: 0, posed: 0, road: 0, rise: 0, gap: 0, hold: 0, water: DRY, ring: 0, stones: false, eyes: 0,
 });
 
 export const HUB = 8.8;
@@ -234,9 +237,9 @@ const SHOE = [
   '2222222',
 ];
 
-/** They go round a dizzy head. */
-const STAR = ['...n...', '..nyn..', '.nyyyn.', 'nyywyyn', '.nyyyn.', '.nynyn.', '..n.n..'];
-const FAR_STAR = ['..n..', '.nyn.', 'nyyyn', '.nyn.', '..n..'];
+/** They go round above a dizzy head: small ones, and never in front of his face. */
+const STAR = ['..n..', '.nyn.', 'nywyn', '.nyn.', '..n..'];
+const FAR_STAR = ['.n.', 'nyn', '.n.'];
 const STARLIGHT = { n: INK, y: C.taxi, w: 0xffffff };
 
 export class SammyArt {
@@ -427,9 +430,22 @@ export class SammyArt {
     const foam: number[] = [];
     for (let x = 1; x < N - 1; x++) if (wet(x - 1) || wet(x) || wet(x + 1)) foam.push(x);
     bmp.data.fill(0, row * N * 4);
+    if (p.stones) return this.peep(p.eyes, row);
     for (const x of foam) bmp.px(x, row, FOAM);
     const at = Math.round(this.cx + p.riderX);
     if (p.ring > 0) for (const side of [-1, 1]) for (let i = 0; i < 3; i++) bmp.px(at + side * (Math.round(p.ring) + i), row, FOAM);
+  }
+
+  /** Two eyes in the dark of a pit, right above the stones, that look up to where he came from. */
+  private peep(open: number, row: number): void {
+    if (open <= 0) return;
+    const { bmp } = this;
+    const tall = Math.max(1, Math.round(7 * open));
+    const y = row - 14 + Math.floor((7 - tall) / 2);
+    for (const x of [this.cx - 6, this.cx + 2]) {
+      bmp.rect(x, y, 5, tall, FOAM);
+      if (tall > 3) bmp.rect(x + 2, y, 3, 3, JEANS[0]);
+    }
   }
 
   /** Where the bars and the pedals are on the canvas: near hand, far hand, near foot, far foot. */
@@ -957,7 +973,7 @@ export class SammyArt {
     const y = this.Y(nx, ny);
     if (!this.bald) this.locks(p, x, y, angle);
     const face: Face = p.mood === 2 ? 'alarm' : p.cheer > 0.5 || p.mood === 3 ? 'joy' : p.toil ? TOIL[p.toil] : p.focus > 0.5 ? 'focus' : p.blink ? 'blink' : p.mood === 1 ? 'grin' : p.glance > 0.5 ? 'aside' : 'calm';
-    const cut = this.skull.cut(face, this.headStep);
+    const cut = this.skull.cut(face, this.headStep, p.dizzy);
     const cx = Math.floor(x);
     const cy = Math.floor(y);
     for (let i = 0; i < cut.length; i += 3) this.pen(cx + cut[i]!, cy + cut[i + 1]!, cut[i + 2]!);
@@ -1008,13 +1024,13 @@ export class SammyArt {
     const { bmp } = this;
     const j = this.j;
     const x = Math.round(this.X(j.neckX + 0.6, j.neckY + 1.5)) + 1;
-    const y = Math.round(this.Y(j.neckX + 0.6, j.neckY + 1.5)) - (this.look.helmetStyle === 'crown' ? 19 : 16);
+    const y = Math.round(this.Y(j.neckX + 0.6, j.neckY + 1.5)) - (this.look.helmetStyle === 'crown' ? 23 : 20);
     for (let k = 0; k < 3; k++) {
       const a = p.round + (k * TAU) / 3;
-      const X = Math.round(x + Math.cos(a) * 13);
-      const Y = Math.round(y + Math.sin(a) * 3.5);
-      if (Math.sin(a) > -0.2) bmp.art(X - 3, Y - 3, STAR, STARLIGHT);
-      else if (bmp.get(X, Y) < 0) bmp.art(X - 2, Y - 2, FAR_STAR, STARLIGHT);
+      const X = Math.round(x + Math.cos(a) * 12);
+      const Y = Math.round(y + Math.sin(a) * 3);
+      if (Math.sin(a) > -0.2) bmp.art(X - 2, Y - 2, STAR, STARLIGHT);
+      else if (bmp.get(X, Y) < 0) bmp.art(X - 1, Y - 1, FAR_STAR, STARLIGHT);
     }
   }
 

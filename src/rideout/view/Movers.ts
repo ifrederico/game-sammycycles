@@ -1,12 +1,13 @@
 import type { Atlas } from '../../art/Atlas.ts';
-import { handOf, headOf, tyreOf } from '../../art/rideout/riders/index.ts';
+import { angleOf, handOf, headOf, heldAt, looksTo, tyreOf } from '../../art/rideout/riders/index.ts';
 import { waitOf } from '../../art/rideout/riders/Wait.ts';
 import { MARGIN } from '../../rendering/Renderer.ts';
-import { clamp01, lerp, smoothstep } from '../../utils/Math.ts';
+import { clamp, clamp01, damp, lerp, smoothstep } from '../../utils/Math.ts';
 import {
   CARS, CAR_SIZE, COATS, FX, OPEN_UMBRELLA, POSES, PX, RIDERS, THINGS, THING_DRAWINGS, WEAPONS, brakeSprite, carAngle, carLayers, doorSprite, flySprite, fxSprite, pickSprite,
   riderSprite, thingSprite, weaponSprite, type Car, type CarId, type FxId, type Hand, type PoseId, type Rider, type RiderId, type Scene, type Shot, type Thing, type ThingId, type WeaponId,
 } from '../Contract.ts';
+import { SAFE } from '../Body.ts';
 import { coastOf, coasts, rideOf } from '../Stroke.ts';
 import { sized, type Sized } from './Sizes.ts';
 import { INK, type Stage } from './Stage.ts';
@@ -25,6 +26,28 @@ export type Mover = Rider | Car | Thing | Shot | Hanging;
 /** Which of them it is. */
 export type Kind = 'rider' | 'car' | 'thing' | 'shot' | 'hanging';
 
+/** What has to go on from one picture to the next. */
+interface Kept {
+  /** The side to which he swings out when he drops back: it is settled as long as he can be seen there. */
+  side: -1 | 1;
+  /** And how many metres he is there now. */
+  out: number;
+  /** How much of him one sees, because of Sammy: see `covers`. */
+  bare: number;
+  /** Carries it in his left hand, and from when on he may take it into the other one. */
+  left: boolean;
+  free: number;
+  /** What he holds, as it was drawn last: the grip, its angle, and the hand. Then where it has come from, seconds it is on its way, and how many that takes. */
+  weapon: WeaponId | null;
+  x: number;
+  y: number;
+  angle: number;
+  hand: Hand | null;
+  from: { x: number; y: number; angle: number; left: boolean };
+  way: number;
+  takes: number;
+}
+
 type Drawings = readonly (Sized | null)[];
 interface Layer {
   readonly art: Sized;
@@ -34,13 +57,55 @@ const each = <K extends string, V>(keys: readonly K[], make: (k: K) => V): Recor
 
 /** Metres from the middle of somebody to his elbows, as he is drawn. */
 const ELBOWS = 0.75;
+/** Pixels from the road to the middle of a head that nobody has measured. */
+const SKULL = 86;
 /** Pixels over the middle of a head where the stars go round. */
 const OVER_HEAD = 14;
 /** Seconds somebody has to have balanced before he shows what he can do, and seconds of each of its two drawings. */
 const SHOWS = 0.8;
 const TRICK = 0.35;
+/** Metres in front of the camera up to which nothing is left to see of somebody. */
+const UNSEEN = 2.4;
+/** Metres per second at which somebody swings out at most. */
+const SWINGS = 14;
+/**
+ * Whoever changes sides changes hands: so many metres to the other side of Sammy beside him or behind, where what he holds would hide Sammy, and in front of him, where he
+ * may weave a little. Not sooner than so many seconds after the last time, or after a blow. And only so far in front of him or behind.
+ */
+const CHANGES = [0.3, 0.9] as const;
+const AGAIN = 0.8;
+const STRUCK = 0.25;
+const NEARBY = [-6.5, 14] as const;
+/** Seconds a thing takes from one hand to the other, into another grip, and when somebody strikes with it. And pixels it goes up on the way. */
+const PASSES = 0.16;
+const TURNS = 0.085;
+const STRIKES = 0.034;
+const OVER = 7;
+/** Pixels a grip may jump with the hand before that is a way of its own. */
+const JUMPS = 9;
+/** The long shadow: metres per metre of height, in the afternoon and at the end. */
+const LENGTH = [1.2, 2.5] as const;
+/** The share of it that is gone when he sits on the road. */
+const LIES = 0.6;
+/** How pale he is at first. */
+const PALE = 0.4;
 /** The drawing of the ramp, in its pixels from the anchor: half its width in front and at its lip, how high that is, and where the road is below it. */
 const PLANKS = { near: 57, far: 46, lip: 58, ground: 26 } as const;
+
+/** Metres from the middle of somebody to his elbow. */
+const SLIM = 0.34;
+/** How much of somebody goes who would hide Sammy. */
+const HIDDEN = 0.6;
+/** And how fast he goes, and comes back: that takes longer, as he may be beside Sammy and behind him again within a moment, and must not flash. */
+const FADES = { out: 11, back: 7 } as const;
+/** What throws no shadow of its own. */
+const FLAT: ReadonlySet<ThingId> = new Set(['pothole', 'puddle', 'steam', 'ramp', 'pigeons']);
+
+/** Off his bicycle. */
+export const lies = (r: Rider): boolean => r.act === 'fall' || r.act === 'sit';
+
+/** How much one sees of whoever has just got up and cannot be hit yet: he comes back softly, all in one go. */
+export const spared = (r: Rider): number => 1 - PALE * (r.act === 'up' ? r.at : lies(r) ? 0 : smoothstep(0, SAFE, r.safe));
 
 /** Draws whoever and whatever is on the roadway. Every drawing is looked up once, when the sheet is there. */
 export class Movers {
@@ -53,7 +118,7 @@ export class Movers {
   private readonly picks: Record<WeaponId, Sized | null>;
   /** Five ways to hold it, four lengths. */
   private readonly weapons: Record<WeaponId, readonly Drawings[]>;
-  private readonly lefty: Partial<Record<RiderId, boolean>> = {};
+  private readonly kept = new Map<RiderId, Kept>();
   private readonly umbrella: Sized | null;
   private readonly flying: Record<'balloon' | 'linzer', Drawings>;
   private readonly somebody: Sized | null;
@@ -87,6 +152,51 @@ export class Movers {
     this.somebody = sized(atlas, 'ro-shade');
   }
 
+  /** A new ride. */
+  reset(): void {
+    this.kept.clear();
+  }
+
+  private keeps(r: Rider): Kept {
+    let k = this.kept.get(r.id);
+    if (!k) {
+      const side = r.x < this.scene.sammy.x ? -1 : 1;
+      this.kept.set(r.id, (k = { side, out: 0, bare: 1, left: side < 0, free: 0, weapon: null, x: 0, y: 0, angle: 0, hand: null, from: { x: 0, y: 0, angle: 0, left: false }, way: 9, takes: TURNS }));
+    }
+    return k;
+  }
+
+  /** Before anything is drawn: how far everybody swings out who is behind Sammy, and never faster than one can follow. */
+  step(dt: number): void {
+    const { lens } = this.s;
+    for (const r of this.scene.rivals) {
+      const k = this.keeps(r);
+      const wide = lens.wide(r.z);
+      const seen = r.z - lens.z > UNSEEN;
+      if (wide <= 0 || !seen) k.side = r.x < lens.x ? -1 : 1;
+      const out = wide > 0 ? k.side * this.clear(r, k.side, wide) : 0;
+      k.out = seen ? k.out + clamp(out - k.out, -SWINGS * dt, SWINGS * dt) : out;
+      const bare = 1 - HIDDEN * this.covers(r);
+      k.bare = seen ? damp(k.bare, bare, bare < k.bare ? FADES.out : FADES.back, dt) : 1;
+    }
+  }
+
+  /** Where across the street somebody is drawn. */
+  place(r: Rider): number {
+    return r.x + this.keeps(r).out;
+  }
+
+  /** Where the middle of his head is in the picture, and how large he is there. */
+  head(r: Rider): { x: number; y: number; k: number } {
+    const { lens } = this.s;
+    const k = lens.scale(r.z) / PX;
+    const [x, y] = [lens.X(this.place(r), r.z), lens.Y(r.y, r.z)];
+    if (r.id === 'sammy') return { x, y: y - SKULL * k, k };
+    this.pose(r);
+    const it = headOf(r.id, this.posed, this.n);
+    return { x: x + (it?.x ?? 0) * k, y: y - (it?.up ?? SKULL) * k, k };
+  }
+
   /** Metres from his back wheel to the very top of somebody, hair, hat, crown and all. The further up on it he is, the taller. */
   tall({ id, wheel }: Rider): number {
     const { ride, wheel: up } = this.riders[id];
@@ -94,13 +204,33 @@ export class Movers {
     return lerp(flat, up[1]?.ay ?? flat, clamp01(wheel * 2)) / PX;
   }
 
-  /** `z`: the end of it that is nearer to us. */
-  draw(m: Mover, kind: Kind, z: number): void {
+  /**
+   * Now and then somebody gets right behind Sammy, on his way to the other side. That is between us and him, so one can see through whoever is there, and through all he has with
+   * him: nobody hides Sammy. But only as long as he really covers him in the picture, and not the road beside or below him. 0..1.
+   */
+  private covers(r: Rider): number {
+    const { lens } = this.s;
+    const { sammy } = this.scene;
+    const dz = sammy.z - r.z;
+    if (dz < 0.3 || lies(r)) return 0;
+    const his = lens.scale(sammy.z);
+    const k = lens.grown(r.z);
+    const beside = Math.abs(lens.X(this.place(r), r.z) - lens.X(sammy.x, sammy.z)) - SLIM * (his + k);
+    const over = lens.Y(sammy.y, sammy.z) - lens.Y(r.y, r.z) + this.tall(r) * k;
+    return (1 - smoothstep(-0.12, 0.12, beside / his)) * smoothstep(0.1, 0.45, over / his) * smoothstep(0.3, 0.8, dz);
+  }
+
+  /** How much of something is still to be seen. `z`: the end of it that is nearer to us. */
+  private seen(m: Mover, kind: Kind, z: number): number {
     const d = z - this.s.lens.z;
     // Whoever falls back dissolves before he fills the picture. Who is passed at full speed, or shoots past, needs a longer way for it: he would be gone, or there, from one picture to the next.
-    const seen = Math.min(this.s.solid(d), kind === 'rider' ? smoothstep(2.4, 2.75 + clamp01(Math.abs(this.scene.sammy.v - (m as Rider).v) / 20), d) : kind === 'car' && this.slides(m as Car) ? smoothstep(GONE, GONE + 0.2, d) : smoothstep(1.9, 2.5, d));
+    return Math.min(this.s.solid(d), kind === 'rider' ? smoothstep(2.4, 2.75 + clamp01(Math.abs(this.scene.sammy.v - (m as Rider).v) / 20), d) : kind === 'car' && this.slides(m as Car) ? smoothstep(GONE, GONE + 0.2, d) : smoothstep(1.9, 2.5, d));
+  }
+
+  draw(m: Mover, kind: Kind, z: number): void {
+    const seen = this.seen(m, kind, z);
     if (seen <= 0) return;
-    if (kind === 'rider') this.rider(m as Rider, seen);
+    if (kind === 'rider') this.rider(m as Rider, seen * this.keeps(m as Rider).bare);
     else if (kind === 'car') this.car(m as Car, z, seen);
     else if (kind === 'thing') this.thing(m as Thing, seen);
     else if (kind === 'shot') this.shot(m as Shot);
@@ -117,32 +247,58 @@ export class Movers {
 
   // ------------------------------------------------------------------ shadows
 
-  /** Under something, and with a low sun in front of us the long one that comes towards the camera. */
-  private shadows(a: Sized | null, x: number, z: number, wide: number, up = 0, tyre = 0): void {
+  /** What somebody or something throws on the road. */
+  shade(m: Mover, kind: Kind, z: number): void {
+    if (this.seen(m, kind, z) <= 0) return;
+    if (kind === 'rider') {
+      const r = m as Rider;
+      const down = lies(r);
+      this.pose(r);
+      const { posed: pose, n } = this;
+      this.shadows(this.riders[r.id][pose][n]!, this.place(r), r.z, down ? 1.5 : 0.9, r.y, down || r.id === 'sammy' ? 0 : tyreOf(pose, n, r.id), 0, this.keeps(r).bare);
+    } else if (kind === 'car') this.shadows(this.cars[(m as Car).id].coats[0]!.views[0]![0]?.art ?? null, (m as Car).x, z, CAR_SIZE[(m as Car).id][0] * 1.05);
+    else if (kind === 'shot') this.under((m as Shot).x, m.z, 0.5);
+    else if (kind === 'thing') {
+      const t = m as Thing;
+      if (t.gone || z - this.s.lens.z < 1.4) return;
+      if (t.id === 'pick') this.under(t.x, t.z, 0.8);
+      else if (!FLAT.has(t.id)) this.shadows(this.things[t.id][t.seed % this.things[t.id].length] ?? null, t.x, t.z, 0.6);
+    }
+  }
+
+  /** Under something, and with a low sun in front of us the long one that comes towards the camera. `flat`: 0..1, how far whoever throws it has gone down. `seen`: how much of him one sees. */
+  private shadows(a: Sized | null, x: number, z: number, wide: number, up = 0, tyre = 0, flat = 0, seen = 1): void {
     const { b, lens } = this.s;
-    this.under(x + tyre / PX, z, wide * (1 - 0.4 * clamp01(up / 2)));
-    const long = Math.max(this.s.sunset, this.s.inShade(x, z) ? 0 : this.s.sunny * 0.75) * (1 - clamp01(up / 2.5));
+    this.under(x + tyre / PX, z, wide * (1 - 0.4 * clamp01(up / 2)), seen);
+    const long = Math.max(this.s.sunset, this.s.sunny * 0.75) * (1 - clamp01(up / 2.5));
     if (!a || long < 0.05) return;
-    const reach = Math.min(lerp(2.6, 5.5, this.s.sunset), z - lens.z - 1.6);
-    if (reach < 0.4) return;
+    const tamed = lens.grown(z) / lens.scale(z);
+    const reach = (lerp(LENGTH[0], LENGTH[1], this.s.sunset) * a.ay * (1 - LIES * flat) * tamed) / PX;
+    // Nothing of it is drawn right before the lens.
+    const most = (z - lens.z - 1.6) / reach;
+    if (most <= 0) return;
     // From the left in the afternoon, straight from the front at the end.
     const skew = 0.55 * (1 - this.s.sunset);
     const k = lens.scale(z) / PX;
     let n = 0;
     while (n + 1 < a.levels.length && a.levels[n + 1]!.w >= a.w * k * 0.9) n++;
     const p = a.levels[n]!;
-    b.pen().ink(this.s.sunset > 0.5 ? 0x3a1430 : 0x1c1a38, 0.42 * long * this.s.solid(z - lens.z)).shape();
-    // In strips, as a drawing laid flat gets wider towards us. The fewer pixels it has, the fewer it needs.
-    const parts = k > 0.5 ? 10 : 4;
-    const left = a.ax / PX;
-    const right = (a.w - a.ax) / PX;
+    // A wet road shows him himself, upside down: there it is only a hint.
+    const dark = this.s.wet ? 0.18 : 0.42;
+    b.pen().ink(this.s.sunset > 0.5 ? 0x3a1430 : 0x1c1a38, dark * long * seen * this.s.solid(z - lens.z)).shape();
+    // In strips, as a drawing laid flat gets wider towards us. The fewer pixels it has, the fewer it needs. In the shade of a house there is none: each strip
+    // ends where that begins, so it goes into it bit by bit, and comes out of it like that.
+    const parts = k > 0.5 ? 12 : 6;
+    const left = (a.ax / PX) * tamed;
+    const right = ((a.w - a.ax) / PX) * tamed;
     const foot = p.v + (p.h * a.ay) / a.h;
     let y0 = Math.round(lens.Y(0, z));
     let l0 = lens.X(x - left, z);
     let r0 = lens.X(x + right, z);
     let v0 = foot;
-    for (let i = 1; i <= parts; i++) {
-      const t = i / parts;
+    let from = z;
+    for (let i = 1; i <= parts && (i - 1) / parts < most; i++) {
+      const t = Math.min(i / parts, most);
       const at = z - reach * t;
       const side = x + skew * reach * t;
       const y1 = Math.round(lens.Y(0, at));
@@ -150,7 +306,11 @@ export class Movers {
       const l1 = lens.X(side - left, at);
       const r1 = lens.X(side + right, at);
       const v1 = foot + (p.v - foot) * t;
-      b.patch(l0, y0, r0, y0, r1, y1, l1, y1, p.u, v0, p.u + p.w, v1);
+      const edge = this.s.sunset > 0 ? -999 : this.s.shadeEnd((from + at) / 2);
+      const dark0 = clamp01((lens.X(edge, from) - l0) / (r0 - l0));
+      const dark1 = clamp01((lens.X(edge, at) - l1) / (r1 - l1));
+      if (dark0 + dark1 < 2) b.patch(lerp(l0, r0, dark0), y0, r0, y0, r1, y1, lerp(l1, r1, dark1), y1, p.u + (p.w * (dark0 + dark1)) / 2, v0, p.u + p.w, v1);
+      from = at;
       y0 = y1;
       l0 = l1;
       r0 = r1;
@@ -159,24 +319,24 @@ export class Movers {
   }
 
   /** The dark spot under the wheels. */
-  private under(x: number, z: number, wide: number): void {
+  private under(x: number, z: number, wide: number, seen = 1): void {
     const { b, lens } = this.s;
-    const k = lens.scale(z);
+    const k = lens.grown(z);
     const w = Math.max(2, Math.round(wide * k));
     const h = Math.max(1, Math.round(wide * k * 0.16));
     const l = Math.round(lens.X(x, z) - w / 2);
     const t = Math.round(lens.Y(0, z) - h / 2);
     if (t + h > lens.hem(z)) return;
     const in_ = Math.round(w * 0.1);
-    b.pen().ink(INK, 0.45 * this.s.solid(z - lens.z)).rect(l + in_, t, w - 2 * in_, h);
+    b.pen().ink(INK, 0.45 * seen * this.s.solid(z - lens.z)).rect(l + in_, t, w - 2 * in_, h);
     if (h > 2) b.rect(l, t + 1, in_, h - 2);
     if (h > 2) b.rect(l + w - in_, t + 1, in_, h - 2);
   }
 
-  /** Sammy's own, as his drawing is not in the sheet. `tyre`: pixels it is to the right of him. */
+  /** Sammy's own, as his drawing is not in the sheet: it sinks down with him. `tyre`: pixels it is to the right of him. */
   sammyShadow(r: Rider, tyre: number): void {
-    const down = r.act === 'fall' || r.act === 'sit';
-    this.shadows(down ? null : this.somebody, r.x, r.z, down ? 1.5 : 0.8, r.y, down ? 0 : tyre);
+    const flat = r.act === 'fall' ? smoothstep(0, 0.5, r.at) : r.act === 'sit' ? 1 : r.act === 'up' ? 1 - r.at : 0;
+    this.shadows(this.somebody, r.x, r.z, lerp(0.8, 1.5, flat), r.y, tyre * (1 - flat), flat);
   }
 
   // ------------------------------------------------------------------ riders
@@ -184,53 +344,109 @@ export class Movers {
   private rider(r: Rider, seen: number): void {
     const { s } = this;
     const { lens } = s;
-    const at = this.clear(r, lens.aside(r.x, r.z));
-    const k = lens.scale(r.z) / PX;
+    const at = this.place(r);
+    const k = lens.grown(r.z) / PX;
     const x = lens.X(at, r.z);
     const y = lens.Y(r.y, r.z);
     const hem = lens.hem(r.z);
     this.pose(r);
     const { posed: pose, n } = this;
     const art = this.riders[r.id][pose][n]!;
-    const down = r.act === 'fall' || r.act === 'sit';
-    this.shadows(down ? null : art, at, r.z, down ? 1.5 : 0.9, r.y, down || r.id === 'sammy' ? 0 : tyreOf(pose, n, r.id));
-    // After a fall he blinks, as Sammy does.
-    const blink = r.safe > 0 && !down && Math.floor(s.time * 14) % 2 === 0 ? 0.5 : 1;
-    s.pen(at, r.z, seen * blink, Math.max(0, r.y));
+    const down = lies(r);
+    s.pen(at, r.z, seen * spared(r), Math.max(0, r.y));
     if (!art) {
       s.box(x, y, 0.75 * PX * k, 1.8 * PX * k, 0x68d3d5, hem);
       return;
     }
-    const hand = r.weapon && !down ? handOf(pose, n, r.id, this.carries(r)) : null;
+    const round = this.turns(r, at);
+    const hand = r.weapon && !down ? this.passes(r, this.holds(r, round)) : null;
     if (hand?.behind) this.weapon(r, hand, x, y, k, hem);
-    s.put(art, x, y, k, false, hem);
+    s.put(art, x, y, k, round, hem);
     if (hand && !hand.behind) this.weapon(r, hand, x, y, k, hem);
     const head = y - 1.95 * PX * k;
-    if (r.act === 'sit') {
+    if (r.act === 'sit' || r.shows?.over === 'dizzy') {
       // Around his own head, wherever that is in his drawing.
-      const it = headOf(r.id, n);
+      const it = headOf(r.id, pose, n);
       this.moment('dizzy', x + (it?.x ?? 0) * k, y - (it ? it.up + OVER_HEAD : art.ay + 1) * k, k, seen);
     }
     else if (r.act === 'eat') this.moment('heart', x + 12 * k, head - ((s.time * 26) % 14) * k, k * 1.4, seen);
     else if (r.shows?.over) this.moment(r.shows.over, x, y - r.shows.up * k, k * r.shows.big, seen, r.shows.over === 'sheet' ? 0 : undefined);
   }
 
-  /** Whoever the lens moves to the side is not moved into the car that is there. */
-  private clear(r: Rider, x: number): number {
-    if (x === r.x) return x;
-    const way = Math.sign(x - r.x);
-    for (const c of this.scene.cars) {
-      const [w, l] = CAR_SIZE[c.id];
-      if (Math.abs(c.z - r.z) < l / 2 + ELBOWS && (c.x - r.x) * way > 0) x = r.x + way * Math.min((x - r.x) * way, Math.max(0, (c.x - r.x) * way - w / 2 - ELBOWS));
-    }
-    return x;
+  /** Behind the line everybody looks round for whoever has won, and never the other way: then his drawing is turned over. */
+  private turns(r: Rider, at: number): boolean {
+    const { phase, place, sammy, rivals } = this.scene;
+    if (phase === 'ride' || phase === 'wait' || r.id === 'sammy') return false;
+    // Whoever needs his left hand for a trick has the other thing in his right one: that one must not be on Sammy's side.
+    if (this.posed === 'trick') return at < sammy.x && !handOf('trick', this.n, r.id, true).flip;
+    if (this.posed !== 'cheer' && this.posed !== 'wheel') return false;
+    const best = place === 1 ? sammy : rivals.find((b) => b.home === 1);
+    return best !== undefined && best !== r && looksTo(this.posed, this.n, r.id) * (best.x - at) < 0;
   }
 
-  /** Whether he has it in his left hand: long things point away from Sammy, or they would hide him. Right behind or in front of him nobody changes hands. */
+  /** What he has in his hand stays on the side on which it is, whichever way his drawing is turned. */
+  private holds(r: Rider, round: boolean): Hand {
+    const left = this.carries(r);
+    const hand = handOf(this.posed, this.n, r.id, left !== round, Boolean(r.shows));
+    return round ? { ...hand, x: -hand.x, flip: !hand.flip } : hand;
+  }
+
+  /** Whoever the lens moves to the side is not moved into the car that is there. */
+  private clear(r: Rider, way: -1 | 1, wide: number): number {
+    for (const c of this.scene.cars) {
+      const [w, l] = CAR_SIZE[c.id];
+      const beside = (c.x - r.x) * way;
+      // In front of its bonnet and behind its bumper there is more room the further away it is, so that nobody ever jumps.
+      const past = Math.max(0, Math.abs(c.z - r.z) - l / 2 - ELBOWS);
+      if (beside > 0) wide = Math.min(wide, Math.max(0, beside - w / 2 - ELBOWS) + 3 * past);
+    }
+    return wide;
+  }
+
+  /** Whether he has it in his left hand: on the side away from Sammy, or it would hide him, unless he is striking with it. */
   private carries(r: Rider): boolean {
-    const d = r.x - this.scene.sammy.x;
-    if (Math.abs(d) > 0.35) this.lefty[r.id] = d < 0;
-    return this.lefty[r.id] ?? false;
+    const k = this.keeps(r);
+    const { sammy } = this.scene;
+    const { time } = this.s;
+    // Where he is seen, and not where the rules have him.
+    const [d, dz] = [this.place(r) - sammy.x, r.z - sammy.z];
+    if (r.act === 'swing') {
+      k.left = r.side < 0;
+      k.free = time + STRUCK;
+    } else if (d < 0 !== k.left && Math.abs(d) > CHANGES[dz > 0.5 ? 1 : 0] && (time > k.free || r.act === 'hit') && !lies(r) && dz > NEARBY[0] && dz < NEARBY[1]) {
+      k.left = !k.left;
+      k.free = time + AGAIN;
+    }
+    return k.left;
+  }
+
+  /** Whatever is held somewhere else than a moment ago gets there on a way that one can see: over the handlebar, upright. */
+  private passes(r: Rider, hand: Hand): Hand {
+    const k = this.keeps(r);
+    const { from } = k;
+    const angle = angleOf(hand);
+    if (k.weapon !== r.weapon) {
+      k.weapon = r.weapon;
+      k.way = 9;
+    } else if (k.hand && k.hand !== hand && (k.hand.k !== hand.k || k.hand.flip !== hand.flip || Math.abs(hand.x - k.hand.x) + Math.abs(hand.y - k.hand.y) > JUMPS)) {
+      [from.x, from.y, from.angle, from.left] = [k.x, k.y, k.angle, k.hand.flip];
+      k.way = 0;
+      k.takes = r.act === 'swing' && r.at > 0.4 && r.at < 0.7 ? STRIKES : k.hand.flip !== hand.flip && r.act !== 'swing' ? PASSES : TURNS;
+    }
+    k.hand = hand;
+    k.way += this.s.dt;
+    const u = k.way / k.takes;
+    if (u >= 1) {
+      [k.x, k.y, k.angle] = [hand.x, hand.y, angle];
+      return hand;
+    }
+    // In the same hand it stays in the fist, and only turns.
+    const crosses = from.left !== hand.flip;
+    const there = crosses ? u : Math.min(1, u * 2.5);
+    k.x = lerp(from.x, hand.x, there);
+    k.y = lerp(from.y, hand.y, there) + (crosses ? Math.sin(u * Math.PI) * OVER : 0);
+    k.angle = lerp(from.angle, angle, u);
+    return { x: k.x, y: k.y, behind: hand.behind || crosses, ...heldAt(k.angle, u < 0.5 ? from.left : hand.flip) };
   }
 
   /** One of the small things that go round in a loop. */
@@ -246,7 +462,9 @@ export class Movers {
   weapon(r: Rider, hand: Hand, x: number, y: number, k: number, hem: number): void {
     const open = r.weapon === 'umbrella' && r.act === 'swing' && r.at >= 0.5 && (hand.k === 2 || hand.k === 3);
     const art = open && this.umbrella ? this.umbrella : this.weapons[r.weapon!][hand.k]![r.weapon === 'bread' ? Math.min(3, Math.floor(r.wear * 4)) : 0];
-    if (art) this.s.put(art, x + hand.x * k, y - hand.y * k, k, hand.flip, hem);
+    if (!art) return;
+    if (hand.turn) this.s.turn(art, x + hand.x * k, y - hand.y * k, k, hand.flip, hand.turn);
+    else this.s.put(art, x + hand.x * k, y - hand.y * k, k, hand.flip, hem);
   }
 
   /** Which drawing shows what he is doing. */
@@ -262,10 +480,11 @@ export class Movers {
     else if (r.act === 'hit') this.strike(r.side < 0 ? 'hitL' : 'hitR', Math.floor(at * 2));
     // The hand comes down half way through.
     else if (r.act === 'swing') this.strike(r.side < 0 ? 'swingL' : 'swingR', at < 0.46 ? 0 : at < 0.74 ? 1 : 2);
+    else if (r.shaky && r.y <= 0) this.strike('wobble', Math.floor(this.s.time * 5) % 2);
     else if (r.poised > SHOWS && this.riders[r.id].trick[0]) this.strike('trick', Math.floor((r.poised - SHOWS) / TRICK) % 2);
     else if (r.wheel > 0.2) this.strike('wheel', r.wheel < 0.5 ? 0 : r.wheel < 0.86 ? 1 : 2);
     // At the red light, until he has seen that it is green.
-    else if (r.waits && r.waits !== 'rolls') this.strike('wait', waitOf(r.id, this.scene.t, r.weapon ? (this.carries(r) ? -1 : 1) : 0));
+    else if (r.waits && (r.waits !== 'rolls' || r.nods)) this.strike('wait', waitOf(r.id, this.scene.t, r.weapon ? (this.carries(r) ? -1 : 1) : 0, r.nods));
     else if (lean > 0.18) this.strike(r.lean < 0 ? 'leanL' : 'leanR', lean > 0.6 ? 1 : 0);
     else if (coasts(r.pedal, r.push)) this.strike('coast', coastOf(r.pedal));
     else this.strike('ride', rideOf(r.pedal));
@@ -282,7 +501,7 @@ export class Movers {
     const { s } = this;
     if (!p.art) return;
     const y = s.lens.Y(p.up, p.z);
-    s.b.pen().fog(s.haze(p.z - s.lens.z)).ink(0xffffff, seen * s.passing(y - (p.art.ay * s.lens.scale(p.z)) / p.px));
+    s.b.pen().fog(s.haze(p.z - s.lens.z)).stands(s.lens.Y(0, p.z)).ink(0xffffff, seen * s.passing(y - (p.art.ay * s.lens.scale(p.z)) / p.px));
     s.put(p.art, s.lens.X(0, p.z), y, s.lens.scale(p.z) / p.px, false, 9999);
   }
 
@@ -298,7 +517,6 @@ export class Movers {
     const beside = lens.beside(c.x, at);
     const angle = carAngle(c.id, beside, at - lens.z);
     const view = coat.views[angle * 2 + (beside < 0 ? 0 : 1)]!;
-    this.shadows(coat.views[0]![0]?.art ?? null, c.x, at, w * 1.05);
     // Whoever has just been ridden into nods for a moment.
     const nod = c.bumped < 0.5 ? Math.round(Math.sin(c.bumped * 38) * 0.05 * k * (1 - c.bumped * 2)) : 0;
     const x = lens.X(c.x, at);
@@ -310,7 +528,7 @@ export class Movers {
     for (const { art, flip } of view) s.put(art, x, y, k / PX, flip, hem);
     if (!c.brakes) return;
     if (coat.brake) {
-      s.b.pen().ink(0xffffff, seen);
+      s.b.pen().ink(0xffffff, seen).stands(lens.Y(0, at));
       s.put(coat.brake, x, y, k / PX, false, hem);
     }
     s.r.lights.round(x, y - 0.3 * k, 1.5 * k + 6, 0xff3030, 0.8 * seen);
@@ -356,7 +574,6 @@ export class Movers {
       let lies = this.lies.get(t);
       if (lies?.x !== t.x || lies.z !== t.z) this.lies.set(t, (lies = { x: t.x, z: t.z, from: t.z - lens.z > 20 ? s.time : -9 }));
       const air = 1 - clamp01((s.time - lies.from) / 0.35);
-      this.under(t.x, t.z, 0.8);
       b.pen().ink(0xffffff, shown * (1 - air));
       const art = t.weapon && this.picks[t.weapon];
       const y = lens.Y(0.25 + 0.12 * Math.sin(s.time * 5 + t.seed) + 3 * air * air, t.z);
@@ -371,13 +588,12 @@ export class Movers {
     else if (t.id === 'barrier') n = Math.floor(s.time * 2.5) % 2;
     else if (t.id === 'pigeons') n = !t.gone ? Math.floor(s.time * 3 + t.seed) % 3 : t.t < 0.14 ? 3 : 4 + (Math.floor(t.t * 14) % 4);
     const art = list[n];
-    const flat = t.id === 'pothole' || t.id === 'puddle' || t.id === 'steam' || t.id === 'ramp' || t.id === 'pigeons';
+    const flat = FLAT.has(t.id);
     // Pigeons leave upwards and to the side, whatever was ridden over tumbles away.
     const off = t.gone && !flat ? t.t : 0;
     if (off > 0.9) return;
     const fly = t.id === 'pigeons' && t.gone ? t.t : 0;
     if (fly > 1.8) return;
-    if (!flat && !off) this.shadows(art ?? null, t.x, t.z, 0.6);
     s.pen(t.x, t.z, seen * (1 - smoothstep(1.2, 1.8, fly)));
     if (t.id === 'steam') b.pen().fog(s.haze(t.z - lens.z)).ink(0xffffff, 0.72 * seen);
     else if (t.id === 'puddle' || t.id === 'pothole') b.add(0);
@@ -439,7 +655,6 @@ export class Movers {
   private shot(t: Shot): void {
     const { s } = this;
     const { lens } = s;
-    this.under(t.x, t.z, 0.5);
     s.b.pen();
     const list = this.flying[t.weapon];
     const art = list[Math.floor(t.t * (t.weapon === 'linzer' ? 16 : 10)) % list.length];

@@ -1,12 +1,13 @@
 import { PLAYERS, arrange, turned, type Levels, type Night, type Part, type Player, type Sheet } from './Arrangement.ts';
 import { AMBIENCE, KITS, SFX, SFX_LOOPS, SONGS, type LoopAsset } from './AudioManifest.ts';
-import { RideOutSound, type Evening } from './AudioRideOut.ts';
+import { LAST_STRETCH, RideOutSound, type Evening } from './AudioRideOut.ts';
 import { CHARTS, JINGLES, NOTES, type ChordSpot } from './MusicChart.ts';
 import { FAST, Gale, haste } from './Gale.ts';
-import { BAR, Climb, SongGrid, above, agrees, below, fit, pitched, type Cue } from './Music.ts';
+import { BAR, Climb, Row, SongGrid, above, agrees, below, fit, pitched, type Cue } from './Music.ts';
 import type { Settings } from './Storage.ts';
 import { moodOf } from '../art/rideout/street/Hours.ts';
 import type { Landing } from '../physics/BicyclePhysics.ts';
+import { PHYSICS } from '../physics/PhysicsConfig.ts';
 import type { Happening } from '../rideout/Contract.ts';
 import { Fader, Glide, Spots, StreetSound, tunnelRoom } from './StreetSound.ts';
 import { clamp, clamp01, damp } from '../utils/Math.ts';
@@ -45,6 +46,14 @@ const YIELDS = 0.22;
 /** No road under the wheels, no bass: how far up the band is cut (Hz) on the road, and how many octaves more at the top of a big jump. */
 const FLOOR = 20;
 const LIFT = 3.6;
+/**
+ * Once he has a hill behind him the band holds its breath: only what is below `below` Hz is left of it, and the wind. The moment his wheels touch, everybody is back. It takes
+ * `least` seconds of flight that are still to come, and as many as `rest` since the last time: a silence that comes every time is a habit. `OPEN`: all of the band.
+ */
+const HELD = { below: 190, least: 0.38, rest: 14, in: 0.05, out: 0.006, hush: 0.65, wind: 0.5 } as const;
+const OPEN = 20000;
+/** So many metres before the best he has ever done, the band begins to feel it. */
+const NEARLY = 300;
 
 /** Seconds into every song file at which the first bar begins. */
 const DOWNBEAT = 0.5;
@@ -95,6 +104,8 @@ const LEADS = {
   threat: [-3, -7, -6, 0.08, 0.2],
   /** Something hits somebody. */
   blow: [-4.5, -4, -9, 0.02, 0.16],
+  /** Something enormous hits somebody. The band recoils, and is a moment late. */
+  smash: [-9, -4, -9, 0.012, 0.2],
   /** A bell from behind, a door that opens. */
   warning: [-2, -7, -8, 0.015, 0.22],
   /** Something nice, or somebody who has something to say. */
@@ -103,8 +114,8 @@ const LEADS = {
 export type Lead = keyof typeof LEADS;
 /** What leads as soon as it is heard, and for how many seconds. */
 const LEADING: Readonly<Record<string, readonly [Lead, number]>> = {
-  'ro-raise': ['threat', 0.45], 'ro-shove': ['blow', 0.1], 'ro-paper': ['blow', 0.12], 'ro-bread': ['blow', 0.14], 'ro-umbrella': ['blow', 0.18], 'ro-fish': ['blow', 0.2], 'ro-noodle': ['blow', 0.2],
-  'ro-splash': ['blow', 0.14], 'ro-bump': ['blow', 0.25], 'ro-bell': ['warning', 0.45], 'ro-door': ['warning', 0.45], 'ro-horn': ['warning', 0.35], 'ro-lap': ['warning', 1],
+  'ro-raise': ['threat', 0.45], 'ro-shove': ['blow', 0.1], 'ro-paper': ['blow', 0.12], 'ro-bread': ['blow', 0.14], 'ro-umbrella': ['smash', 0.2], 'ro-fish': ['smash', 0.26], 'ro-noodle': ['blow', 0.2],
+  'ro-splash': ['blow', 0.14], 'ro-bump': ['smash', 0.3], 'ro-bell': ['warning', 0.45], 'ro-door': ['warning', 0.45], 'ro-horn': ['warning', 0.35], 'ro-lap': ['warning', 1],
   'ro-steal': ['word', 0.6], 'ro-pick': ['word', 0.3], 'ro-place': ['word', 0.3], 'ro-cheer': ['word', 0.8], 'ro-whoa': ['word', 0.45], 'ro-oof': ['word', 0.2], 'ro-eww': ['word', 0.4],
   'ro-yum': ['word', 0.4], 'ro-break': ['word', 0.3], 'ro-swing': ['word', 0.15], boost: ['word', 0.5], coffee: ['word', 0.3], pizza: ['word', 0.3],
 };
@@ -179,6 +190,10 @@ export interface RideSound {
   height: number;
   vy: number;
   airTime: number;
+  /** This flight has already been worth something: a hill lies behind him, or he has been all the way round. */
+  feat: boolean;
+  /** Metres to the best he has ever done. */
+  ahead: number;
   /** The kind of road or platform under the wheels. */
   surface: string;
   /** 0..1, water and snow lying on the road. */
@@ -241,6 +256,7 @@ export class Audio implements AudioKit {
   private room!: Fader;
   private middle!: Fader;
   private weight!: Glide;
+  private veil!: Glide;
   /** What accompanies the story of the moment, and what is left of those before it. */
   private story!: GainNode;
   private told = false;
@@ -286,7 +302,12 @@ export class Audio implements AudioKit {
   private shock = 0;
   private loose = 0;
   private muffledUntil = 0;
-  private readonly climb = new Climb(75, 93);
+  private readonly row = new Row(67, 95, 23);
+  /** How many perfect landings there have been: no two in a row are coloured in the same way. */
+  private colour = 0;
+  /** The band holds its breath, and from when on it may do so again. */
+  private holds = false;
+  private rested = 0;
   private readonly sparkle = new Climb(82, 101);
   private starAt = -1;
   private readonly cue: Cue = { wait: 0, step: 0 };
@@ -296,14 +317,15 @@ export class Audio implements AudioKit {
   private readonly crew = new RideOutSound({
     from: (name, volume, rate, side, near, take, later) => this.from(name, volume, rate, side, near, take, later),
     play: (name, volume, rate, later) => this.play(name, volume, rate, undefined, undefined, undefined, later),
-    climb: (step) => this.mount(step),
+    climb: (place, won) => this.mount(place, won),
     swell: (name, lead, hold) => this.swell(name, lead, hold),
     lead: (who, hold) => this.lead(who, hold),
     fall: () => this.fall(),
   });
   /** Background noises of the ride-out, in place of those of the neighbourhood. */
   private scenery: Partial<Record<AmbienceId, number>> | null = null;
-  private readonly rungs = new Climb(62, 88);
+  /** Up to which sixteenth of which song the drums of the last metres have been written. */
+  private readonly drummed = { song: null as Song | null, step: 0 };
   /** Sounds waiting to be told to the outside, for tests. */
   played = 0;
 
@@ -428,7 +450,12 @@ export class Audio implements AudioKit {
     this.room = new Fader(this.dip.gain, 1);
     const front = gain(this.dip);
     this.front = new Glide(front.gain, 0.01);
-    this.buses.music = gain(front);
+    const veil = ctx.createBiquadFilter();
+    veil.type = 'lowpass';
+    veil.frequency.value = OPEN;
+    veil.connect(front);
+    this.veil = new Glide(veil.frequency, 1);
+    this.buses.music = gain(veil);
     this.buses.ambience = gain(this.tone);
     this.buses.effects = gain(this.buses.master);
     this.story = gain(this.buses.effects);
@@ -894,14 +921,51 @@ export class Audio implements AudioKit {
     this.shot(name, 0, 1, rate, at, this.buses.effects, skip);
   }
 
-  /** A place gained, or lost: the next note up on the beat, or one down. */
-  private mount(step: number): void {
+  /** Every place has a note of its own, and the first one the highest. Who loses one hears softly where he is now. */
+  private mount(place: number, won: boolean): void {
     const chord = this.onBeat(1);
-    const m = step > 0 ? this.rungs.next(chord) : below(chord, 68);
-    pitched(NOTES['ro-place'], m, this.bend);
+    const m = place === 1 ? above(chord, 85) : below(chord, 86 - 2 * (place - 2));
     const at = this.context!.currentTime + this.cue.wait;
-    this.shot('ro-place', this.bend.take, step > 0 ? 1 : 0.45, this.bend.rate, at, this.buses.effects);
-    if (step > 0) this.leads('ro-place', at);
+    pitched(NOTES['ro-place'], m, this.bend);
+    this.shot('ro-place', this.bend.take, won ? 1 : 0.45, this.bend.rate, at, this.buses.effects);
+    if (won) this.leads('ro-place', at);
+    if (place > 1 || !won) return;
+    // In front of everybody: that is worth a second voice.
+    pitched(NOTES['ro-place'], below(chord, m - 2), this.bend);
+    this.shot('ro-place', this.bend.take, 0.6, this.bend.rate, at, this.buses.effects);
+  }
+
+  /**
+   * It is not far any more, to the river or to the best he has ever done, and the band can feel it: a drum counts along, softly at first, and more and more of it the nearer
+   * he comes. Then it stops, and what it has led up to is heard.
+   */
+  private approach(ahead: number, now: number): void {
+    const { drummed, band } = this;
+    const race = this.scenery !== null;
+    const near = 1 - ahead / (race ? LAST_STRETCH : NEARLY);
+    if (!band || near <= 0) {
+      drummed.song = null;
+      return;
+    }
+    const { grid, zero } = band;
+    const upto = Math.floor(grid.stepAt(now + 0.1 - zero));
+    if (drummed.song !== band) {
+      drummed.song = band;
+      drummed.step = upto;
+    }
+    while (drummed.step < upto) {
+      const k = ++drummed.step, at = zero + grid.secondsAt(k);
+      const beat = k % 4 === 0;
+      const tap = (name: string, take: number, volume: number): void => void this.shot(name, take, volume, 1, at, this.buses.music);
+      if (race) {
+        // A roll: quarters, eighths, and at last every sixteenth, with the weight on the beat.
+        if (k % (near < 0.35 ? 4 : near < 0.7 ? 2 : 1) === 0) tap('snare', k % 3, (0.5 + 0.5 * near) * (beat ? 1 : k % 2 ? 0.55 : 0.75));
+      } else if (k % (near < 0.4 ? 8 : 4) === 0 || (near > 0.75 && k % 4 === 3)) {
+        // Low, like a heart. A phone cannot play that, so there is a brush of the snares with it.
+        tap('bucket', 0, (0.3 + 0.5 * near) * (beat ? 1 : 0.6));
+        tap('snare', k % 3, (0.1 + 0.2 * near) * (beat ? 1 : 0.6));
+      }
+    }
   }
 
   /** One recorded sound at one moment, without its first `skip` seconds. */
@@ -991,14 +1055,22 @@ export class Audio implements AudioKit {
     this.shot(voice, this.bend.take, volume * (0.84 + 0.28 * Math.random()), this.bend.rate * 2 ** ((Math.random() - 0.5) / 120), this.context!.currentTime + wait, this.buses.effects);
   }
 
+  /** The next place on the beat for an answer. It may be late for the sake of that, but no longer than a blink. */
+  private soon(): ChordSpot {
+    const chord = this.onBeat(1);
+    return this.cue.wait > 0.1 ? this.onBeat(0.5) : chord;
+  }
+
   /**
    * He comes down. The wheels, chain and mudguard are heard at once, as loud as it was hard. Somebody fast has more behind him: a big soft drum on the root of
-   * the chord, springs one can hear in the tyres, and a gust that says he goes on just as fast. After a perfect one comes the next note of the tune.
+   * the chord, springs one can hear in the tyres, and a gust that says he goes on just as fast. After a perfect one comes the next note of the tune, with as much
+   * around it as he has flown over.
    */
-  land({ quality, impact }: Pick<Landing, 'quality' | 'impact'>, streak: number): void {
+  land({ quality, impact }: Pick<Landing, 'quality' | 'impact'>, streak: number, raised = false, hills = 0): void {
     if (!this.awake) return;
     const now = this.context!.currentTime;
     const { haste } = this;
+    const size = Math.min(3, hills);
     // The first one tells a hop from a jump, and is full for half of all landings. The second one goes on from there.
     const heavy = clamp01((impact - 1.5) / 6), hard = clamp01((impact - 4.5) / 16.5);
     const poor = quality === 'poor';
@@ -1011,44 +1083,77 @@ export class Audio implements AudioKit {
       // That takes his breath away.
       if (haste * hard > 0.3) this.play('breath', 0.8, 1.1, 0.06, undefined, 2 * (this.breaths++ % 3), 0.05);
     }
-    // Hop or jump, it needs a moment to itself.
+    // Hop or jump, it needs a moment to itself. A band that has been waiting for it does not step back again.
     const room = (poor ? 0 : 0.3 * heavy) + 0.3 * haste * hard;
-    if (room > 0.13) this.duck(room, 0.05, 0.12);
+    if (room > 0.13 && !this.holds) this.duck(room, 0.05, 0.12);
     this.rattle(poor ? heavy * 0.4 : heavy);
-    if (quality === 'perfect') this.sweet(heavy, streak);
-    else this.play(poor ? 'land-poor' : heavy > 0.55 ? 'land-hard' : 'land-soft', 0.55 + heavy * (poor ? 0.45 : 0.6));
-  }
-
-  /** A perfect landing: the wheels at once, and then the next note of the tune. The longer the streak, the fuller it gets. */
-  private sweet(heavy: number, streak: number): void {
-    this.play('land-sweet', 0.75 + heavy * 0.45, 1.05 - heavy * 0.16);
-    this.tune(streak);
-  }
-
-  private tune(streak: number): void {
-    if (streak <= 1) this.climb.restart();
-    let chord = this.onBeat(1);
-    // Applause may wait for the beat, but no longer than a blink.
-    if (this.cue.wait > 0.1) chord = this.onBeat(0.5);
-    const { wait, step } = this.cue;
-    const top = this.climb.next(chord);
-    this.note('chime', top, 0.95, wait);
-    if (streak >= 2) this.note('chime', below(chord, top - 2), 0.5, wait);
-    const song = this.band;
-    // At a speed that frightens others even the first one is worth more than at a stroll.
-    const run = Math.min(3, Math.max(0, Math.floor(streak / 2) - 1) + Math.round(2 * this.danger));
-    if (!song || run < 1 || wait === 0 && step === 0) return;
-    // A short run upwards on the sixteenths that follow, each note in the chord of its own moment. Whenever the screen shouts UNSTOPPABLE!, a second voice joins in.
-    const two = streak >= 10 && streak % 5 === 0;
-    const from = this.context!.currentTime - song.zero;
-    let m = top;
-    for (let i = 1; i <= run; i++) {
-      const at = Math.ceil(step) + i;
-      m = above(song.grid.chordAt(at), m);
-      const later = song.grid.secondsAt(at) - from;
-      this.note('chime', m, 0.5 - i * 0.07, later);
-      if (two && i > 1) this.note('chime', below(song.grid.chordAt(at), m - 2), 0.34, later);
+    if (poor) this.row.restart();
+    if (quality === 'perfect') {
+      this.play('land-sweet', 0.62 + 0.1 * size + heavy * 0.38, 1.05 - Math.max(heavy, size / 3) * 0.16);
+      // At a speed that frightens others it is worth as much as if there had been one more.
+      this.tune(Math.min(3, size + Math.round(this.danger)), raised, streak);
+    } else this.play(poor ? 'land-poor' : heavy > 0.55 ? 'land-hard' : 'land-soft', 0.55 + heavy * (poor ? 0.45 : 0.6));
+    if (this.holds) {
+      this.soon();
+      this.exhale(now + this.cue.wait);
     }
+  }
+
+  /** Everybody is back, at once and together. */
+  private exhale(at: number): void {
+    this.holds = false;
+    this.rested = at + HELD.rest;
+    this.veil.to(OPEN, at, HELD.out);
+  }
+
+  /**
+   * The next note of the row, on the beat. How high it is says how long the row is, and how much there is around it how far he has flown: a hop is a single note, a hill brings
+   * a second voice, two bring a warm one from below and roll up to it, and three do all of that at greater length. Nothing goes above that note: the next one has to be more.
+   */
+  private tune(size: number, raised: boolean, streak: number): void {
+    const chord = this.soon();
+    const { wait, step } = this.cue;
+    const top = this.row.next(chord);
+    const under = (c: ChordSpot, k: number): number => {
+      let m = below(c, top - 2);
+      while (--k > 0) m = below(c, m);
+      return m;
+    };
+    // Whoever hears thirty of them a minute is glad of a change: on its own, with glass on top, or with its lower octave; and the second voice is not always the nearest one.
+    const colour = this.colour++ % 3;
+    this.note('chime', top, size ? 0.95 : [0.86, 0.72, 0.76][colour]!, wait);
+    if (size) this.note('chime', under(chord, 1 + ((colour + 1) % 3)), 0.5 + 0.06 * size, wait);
+    else if (colour) this.note(colour === 1 ? 'blip' : 'chime', colour === 2 || top > 88 ? top - 12 : top < 79 ? top + 12 : top, 0.36, wait);
+    if (size > 1) this.deep(chord, 0.5 * size - 0.5, wait);
+    const song = this.band;
+    if (!song || (wait === 0 && step === 0)) return;
+    const from = this.context!.currentTime - song.zero;
+    const after = (at: number): number => song.grid.secondsAt(at) - from;
+    const roll = size > 1 ? size : 0;
+    for (let i = 1; i <= roll; i++) {
+      const at = Math.ceil(step) + i;
+      const c = song.grid.chordAt(at);
+      this.note('chime', i === roll ? below(c, top + 1) : under(c, roll - i), 0.46 + 0.05 * i, after(at));
+    }
+    // Five times as much, or ten: that is a chord of its own, on the next beat.
+    if (!raised || streak < 10) return;
+    const at = (Math.floor((Math.ceil(step) + roll) / 4) + 1) * 4;
+    const c = song.grid.chordAt(at);
+    const full = below(c, top + 1);
+    [full, under(c, 1), under(c, 2)].forEach((m) => this.note('chime', m, 0.62, after(at)));
+    if (streak >= 20) this.note('blip', full < 88 ? full + 12 : full, 0.6, after(at));
+    this.deep(c, 0.7, after(at));
+  }
+
+  /** The root of the chord, warm and low. */
+  private deep(chord: ChordSpot, volume: number, wait: number): void {
+    pitched(NOTES.warm, 43 + ((chord.root + 5) % 12), this.bend);
+    this.shot('warm', this.bend.take, volume, this.bend.rate, this.context!.currentTime + wait, this.buses.effects);
+  }
+
+  /** He has pushed off with the hill, right at the bottom. */
+  push(strength: number): void {
+    if (this.awake) this.deep(this.soon(), 0.5 + 0.35 * strength, this.cue.wait);
   }
 
   /** A star: quick, high and always one step up from the last. */
@@ -1103,7 +1208,20 @@ export class Audio implements AudioKit {
 
   /** Sammy falls: the music is muffled for a moment. It never slows down. */
   fall(): void {
-    if (this.awake) this.muffledUntil = this.context!.currentTime + 0.75;
+    if (!this.awake) return;
+    const now = this.context!.currentTime;
+    this.muffledUntil = now + 0.75;
+    this.row.restart();
+    if (!this.holds) return;
+    // Everybody has been waiting for his wheels, and that was something else. Some come in, stop, come in once more, and then all of them go on.
+    const song = this.band;
+    this.soon();
+    let at = now + this.cue.wait;
+    for (const open of [2600, 420, 3400, 700]) {
+      this.veil.to(open, at, 0.012);
+      at += song ? song.grid.sixteenth : 0.12;
+    }
+    this.exhale(at);
   }
 
   /** Changes the music. The new song fades in as the old one leaves. */
@@ -1183,6 +1301,7 @@ export class Audio implements AudioKit {
   /** A new ride: every dog may bark again. */
   fresh(): void {
     this.street?.fresh();
+    this.row.restart();
   }
 
   /** Neighbourhood sounds and music for a stage. */
@@ -1250,10 +1369,18 @@ export class Audio implements AudioKit {
     this.clock = now;
     const live = r.riding && !r.paused;
     const v = r.speed;
+    // How long he will still be up there: at least as long as if the road below him stayed where it is.
+    const left = (r.vy + Math.sqrt(r.vy ** 2 + 2 * PHYSICS.gravity * Math.max(0, r.height))) / PHYSICS.gravity;
+    if (this.holds && (!live || r.grounded)) this.exhale(now);
+    else if (!this.holds && live && !r.grounded && r.feat && left > HELD.least && now > this.rested) {
+      this.holds = true;
+      this.veil.to(HELD.below, now, HELD.in);
+    }
 
     // At the top of a big jump everything holds its breath, unless he is fast: then there is no such moment.
     const fast = haste(v);
-    const hush = live && !r.grounded ? clamp01(1.15 - Math.abs(r.vy) / 3.4) * clamp01((r.airTime - 0.26) / 0.16) * clamp01((r.height - 1.2) / 2.6) * (1 - clamp01(fast * 3)) : 0;
+    // And when the band holds its breath, the street does as well, and the wind is thin.
+    const hush = this.holds ? HELD.hush : live && !r.grounded ? clamp01(1.15 - Math.abs(r.vy) / 3.4) * clamp01((r.airTime - 0.26) / 0.16) * clamp01((r.height - 1.2) / 2.6) * (1 - clamp01(fast * 3)) : 0;
 
     // Over the top the wind has him: a single gust, whether he takes off there or stays on the road.
     const rise = r.vy / Math.max(1, v);
@@ -1305,15 +1432,16 @@ export class Audio implements AudioKit {
     // This one is full at 110 km/h. Beyond that the wind of speed takes over. The faster he falls, the more there is of it, until the road has him back.
     this.used = damp(this.used, v, live ? 1.5 : 9, dt);
     const push = live && !this.scenery ? clamp(v - this.used, 0, 6) : 0;
-    this.gale.blow(v + push, r.danger, live ? (r.grounded ? 0.8 : clamp(1 - r.vy / 60, 0.8, 1.4)) : 0, now, r.grounded ? 0.05 : 0.1);
+    this.gale.blow(v + push, r.danger, live ? (r.grounded ? 0.8 : clamp(1 - r.vy / 60, 0.8, 1.4) * (this.holds ? HELD.wind : 1)) : 0, now, r.grounded ? 0.05 : 0.1);
 
     this.street?.update(spots, r.x, r.height, v, live && !r.under);
 
     for (const s of this.songs) if (now >= s.gone) this.drop(s);
     while (this.past.length && now >= this.past[0]!.gone) this.past.shift()!.node.disconnect();
-    // Only on a big jump: the longer and the higher he flies, the less weight the band has. All of it is back with his wheels on the road.
-    const flies = live && !r.grounded && !r.alone ? clamp01((r.airTime - 0.7) / 0.6) * clamp01((r.height - 3) / 4) : 0;
+    // Only on a big jump: the longer and the higher he flies, the less weight the band has. All of it is back with his wheels on the road. When it holds its breath, weight is all that is left.
+    const flies = live && !r.grounded && !r.alone && !this.holds ? clamp01((r.airTime - 0.7) / 0.6) * clamp01((r.height - 3) / 4) : 0;
     this.weight.to(FLOOR * 2 ** (LIFT * flies), now, flies ? 0.1 : 0.012);
+    if (live) this.approach(r.ahead, now);
     // The band listens to the ride, but it changes only where a bar begins.
     this.solo = r.alone;
     // Whoever stops the game wants to say something to somebody, or to listen.

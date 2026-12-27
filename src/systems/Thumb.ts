@@ -71,6 +71,8 @@ export class Thumb {
   /** Taps and pushes that nobody has asked for yet. */
   taps = 0;
   pushes = 0;
+  /** Milliseconds the thumb was down for the last tap: he has made up his mind that much sooner than anybody could know. */
+  since = 0;
   /** Metres for every pixel on this glass. */
   reach = REACH;
   /** Pixels slid that nobody has asked for yet, and metres a mouse has gone. */
@@ -217,6 +219,7 @@ export class Thumb {
     f.id = -1;
     if (lifted && this.tapped(f, t)) {
       this.taps++;
+      this.since = t - f.t0;
       this.slid -= f.lent;
     } else {
       this.left = t;
@@ -252,6 +255,6 @@ export class Thumb {
     this.lead = null;
     this.wheel = false;
     this.left = -Infinity;
-    this.taps = this.pushes = this.slid = this.owed = 0;
+    this.taps = this.pushes = this.since = this.slid = this.owed = 0;
   }
 }

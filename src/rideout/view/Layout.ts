@@ -165,9 +165,14 @@ export class Layout {
 
   /** What belongs to a house and sticks out of it. */
   private juts(houses: readonly House[], first: number, side: -1 | 1, course: Course, rng: Rng): void {
+    const met = new Map<string, number>();
     for (let i = first; i < houses.length; i++) {
       const h = houses[i]!;
-      for (const j of h.front?.juts ?? []) {
+      if (!h.front) continue;
+      const count = met.get(h.front.name) ?? 0;
+      met.set(h.front.name, count + 1);
+      for (const j of h.front.juts ?? []) {
+        if (j.nth && count % j.nth[1] !== j.nth[0]) continue;
         const art = j.names.map((n) => sized(this.atlas, n));
         if (!art.some((a) => a)) continue;
         const z = h.z0 + j.at;

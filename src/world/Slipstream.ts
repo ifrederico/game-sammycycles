@@ -1,106 +1,112 @@
 import { PPM } from '../game/GameConfig.ts';
 import type { Session } from '../game/Session.ts';
 import type { CameraRig } from '../rendering/Camera.ts';
-import type { Renderer } from '../rendering/Renderer.ts';
-import { clamp, clamp01, mod, smoothstep } from '../utils/Math.ts';
+import type { Layer, Renderer } from '../rendering/Renderer.ts';
+import { clamp, clamp01, lerp, smoothstep } from '../utils/Math.ts';
 import { hash2 } from '../utils/Random.ts';
+import { STAGES } from './Stages.ts';
 
-/** Dust hangs a little closer to the lens than the street does. */
-const CLOSER = 1.35;
-const CELL = 58;
-/** Seconds of flight that one streak shows. */
-const TRACE = 0.055;
-/** m/s from which on the air shows, and at which it shows as much as it can. A slope that pushes him counts as so many m/s more. */
-const AIR = [26, 42] as const;
-const PUSHED = 8;
-/** No streak is steeper than this. While a hard landing holds the picture the camera settles without moving on, and the lines would shoot up as tall as the screen. */
-const STEEP = 1.2;
-
-/** The wind of a dangerous speed: one line in so many art pixels of road, at so many heights above it. */
-const GUST = 44;
-const HEIGHTS = [12, 24, 40, 62, 92] as const;
+/** m/s from which on the road begins to stream, and at which it does so as much as it can. A slope that pushes him counts as so many m/s more. */
+const PACE = [23, 46] as const;
+const PUSHED = 6;
+/** m/s between which the streaks get longer still and there are more of them, but no brighter: 130 to 250 km/h. */
+const WILD = [36, 70] as const;
+/**
+ * They lie on the road and nowhere else: art pixels above the line he rides on, and how many rows up from there they are spread over. The kerb behind the road
+ * begins nine above the line, the white stone in front of it three below. What is painted in the middle stays free, or nobody could read it: only over the peaks, where there are two lines, they touch the upper one.
+ */
+const ROWS = [[-1, 2], [-1, 2], [4, 3], [4, 3], [5, 2]] as const;
+/** One place for a streak in each of these rows every so many art pixels, and which part of a row is covered: slow, fast and wild. */
+const CELL = 34;
+const COVERS = [0.13, 0.5, 0.85] as const;
+/** Seconds of road that one of them covers, slow, fast and wild, and art pixels it has at least. */
+const TRACE = [0.03, 0.08, 0.13] as const;
+const SHORTEST = 7;
+/** A light tone of the road itself, and of the path through the park. White, they would be one more line on it. */
+const ROAD = 0xd8dff2;
+const PATH = 0xfff0d4;
+const BRIGHT = [0.4, 0.5] as const;
+/** Metres of road that stream: in front of him, where one looks, and behind him. The faster he is, the more of it. */
+const AHEAD = [8, 30] as const;
+const BEHIND = [5, 21] as const;
+/** Metres above the road at which nothing of him touches it any more. */
+const LEAVES = [1.9, 5] as const;
 /** It bends with the hill, in pieces of so many pixels. */
-const PIECE = 14;
+const PIECE = 9;
 
 /**
- * Air made visible when Sammy is really moving. The specks hang still over the road and he rushes past them,
- * so their streaks point where he is going, rise when he dives and stop when time does.
+ * Fast, the picture opens, and whatever is painted into it gets smaller. A streak has to be as long on the glass at 170 km/h as it is on the road,
+ * or he looks slower the faster he is. So it grows by as much as the picture has opened.
  */
-export const drawSlipstream = (r: Renderer, s: Session, cam: CameraRig, calm: boolean): void => {
-  const { bike, track } = s;
-  const pace = smoothstep(...AIR, s.speed + PUSHED * cam.gain);
-  const k = Math.max(pace, bike.boosting ? 0.7 : 0) * (calm ? 0.3 : 1);
-  if (k < 0.05 || cam.vx <= 0) return;
-  const l = r.layers.front;
-  const b = r.batch;
-  const dx = clamp(cam.vx * TRACE * (0.8 + 0.5 * pace), 6, 34);
-  const dy = clamp(-cam.vy / cam.vx, -STEEP, STEEP) * dx;
-  const camX = cam.px * CLOSER;
-  const high = Math.round(r.viewH * 0.86);
-  const sx = l.X(bike.cx * PPM);
-  const sy = l.Y(bike.cy * PPM);
-  const from = Math.floor((camX - 40) / CELL);
-  const to = Math.floor((camX + r.viewW + 40) / CELL);
-  for (let i = from; i <= to; i++) {
-    const h = hash2(i, 4711);
-    // Each comes out of nothing and goes back there, one after the other.
-    const there = clamp01((45 + 55 * k - (h % 100)) / 12);
-    if (there <= 0) continue;
-    const x = Math.round(i * CELL + ((h >>> 5) % CELL) - camX);
-    const y = Math.round(mod(((h >>> 11) % high) + cam.py * CLOSER, high));
-    // Air ends at the road, and nothing crosses Sammy's face.
-    if (y > l.Y(track.ground.y(clamp((l.ix + x) / PPM, track.ground.x0, track.ground.x1)) * PPM) - 26) continue;
-    if (Math.abs(x - sx) < 46 && Math.abs(y - sy) < 34) continue;
-    const long = dx * (0.7 + ((h >>> 20) % 60) / 100);
-    const rise = (dy / dx) * long;
-    b.pen().ink(0xffffff, 0.2 * k * there).glow(0.8);
-    b.line(x, y, x + long, y + rise, 1);
-    // The leading end is the brighter one.
-    b.ink(0xffffff, 0.34 * k * there);
-    b.line(x, y, x + long * 0.4, y + rise * 0.4, 1);
-  }
-  b.pen();
+const onGlass = (cam: CameraRig): number => clamp(cam.zoom, 1, 2.4);
+/** … and from here on it is two art pixels thick, which is one and a half on the glass of a phone. */
+const THICK = 1.7;
+
+/** Row of a layer in which the road he is on lies at column `x`, and whether there is any: not over a hole, nor outside of the subway he is in. */
+interface Floor {
+  road(x: number): number;
+  open(x: number): boolean;
+}
+
+const floorOf = (l: Layer, { bike, track: { ground, platforms } }: Session): Floor => {
+  const at = (x: number): number => (l.ix + x) / PPM;
+  const tunnel = bike.under ? platforms.find((p) => p.under && p.covers(bike.cx)) : undefined;
+  if (!tunnel) return { road: (x) => l.Y(ground.y(clamp(at(x), ground.x0, ground.x1)) * PPM), open: (x) => !ground.isGap(at(x)) };
+  return { road: (x) => l.Y(tunnel.curve.y(clamp(at(x), tunnel.curve.x0, tunnel.curve.x1)) * PPM), open: (x) => tunnel.covers(at(x)) };
 };
 
 /**
- * Too fast: the wind lies down along the road, in long lines that bend with every hill. There are none on the road
- * itself, none over a hole and none across Sammy, so nothing hides what comes next.
+ * Fast, the road itself streams: thin streaks on the asphalt, where the light catches its grain, ahead of him, where one looks, and behind him, further both ways
+ * and longer the faster he is. Each belongs to its own piece of road, so they all rush past with the street. Nothing of it is in the sky, on a house or in a face, and
+ * while he flies there is none: the road has him back when he lands.
  */
-export const drawGusts = (r: Renderer, s: Session, cam: CameraRig, night: number, calm: boolean): void => {
-  const k = clamp01(s.danger + 0.35 * cam.gain * smoothstep(20, 28, s.speed)) * (calm ? 0.3 : 1);
-  if (k < 0.04 || cam.vx <= 0) return;
-  const { bike, track: { ground } } = s;
+export const drawSlipstream = (r: Renderer, s: Session, cam: CameraRig, night: number, calm: boolean): void => {
+  const { bike, track } = s;
   const l = r.layers.street;
+  const near = 1 - smoothstep(...LEAVES, bike.cy - s.surfaceY(bike.cx, bike.cy));
+  const k = Math.max(smoothstep(...PACE, s.speed + PUSHED * cam.gain), bike.boosting ? 0.6 : 0) * near;
+  if (k < 0.04 || cam.vx <= 0) return;
   const b = r.batch;
-  const road = (x: number): number => l.Y(ground.y(clamp((l.ix + x) / PPM, ground.x0, ground.x1)) * PPM);
+  const { road, open } = floorOf(l, s);
+  const z = onGlass(cam);
+  const thick = z > THICK ? 2 : 1;
+  const wild = smoothstep(...WILD, s.speed);
+  const by = (of: readonly [number, number, number]): number => lerp(lerp(of[0], of[1], k), of[2], wild);
+  const long = Math.max(SHORTEST, s.speed * PPM * by(TRACE) * z ** 0.6);
+  const many = (by(COVERS) * CELL) / long;
   const sx = l.X(bike.cx * PPM);
-  const sy = l.Y(bike.cy * PPM);
-  // In the dark they would outshine the road.
-  const bright = (0.2 + 0.2 * k) * Math.min(1, k * 5) * (1 - 0.35 * night);
-  const pieces = Math.round(2 + 7 * k);
-  const from = Math.floor((l.ix - pieces * PIECE) / GUST);
-  const to = Math.floor((l.ix + r.viewW) / GUST);
+  const back = lerp(...BEHIND, k) * PPM;
+  const front = lerp(...AHEAD, k) * PPM;
+  const bright = lerp(...BRIGHT, k) * (1 - 0.3 * night) * (calm ? 0.4 : 1);
+  const from = Math.floor((l.ix + sx - back - long) / CELL);
+  const to = Math.floor((l.ix + sx + front) / CELL);
   for (let i = from; i <= to; i++) {
-    for (let row = 0; row < HEIGHTS.length; row++) {
+    const tone = STAGES[track.legAt((i * CELL) / PPM).stage]!.surface === 'park' ? PATH : ROAD;
+    for (let row = 0; row < ROWS.length; row++) {
       const h = hash2(i, 9151 + row);
-      const there = clamp01((18 + 40 * k - (h % 100)) / 8);
-      if (there <= 0) continue;
-      const lift = HEIGHTS[row]! + ((h >>> 8) % 12);
-      let x = i * GUST + ((h >>> 14) % GUST) - l.ix;
-      let y = road(x) - lift;
-      let gap = ground.isGap((l.ix + x) / PPM);
-      for (let n = 0; n < pieces; n++) {
-        const x1 = x + PIECE;
-        const y1 = road(x1) - lift;
-        const next = ground.isGap((l.ix + x1) / PPM);
-        if (!gap && !next && (Math.abs(x - sx) > 40 || Math.abs(y - sy) > 30)) {
-          // The leading end is the brighter one.
-          b.pen().ink(0xffffff, bright * there * (1 - n / pieces)).glow(0.8);
-          b.line(x, y, x1, y1, 1);
-        }
-        x = x1;
-        y = y1;
-        gap = next;
+      // One more or less of them comes and goes softly.
+      const sure = clamp01((many - (h % 100) / 100) * 12);
+      if (sure <= 0) continue;
+      const [low, spread] = ROWS[row]!;
+      const lift = low + ((h >>> 8) % spread);
+      const x0 = i * CELL + ((h >>> 14) % CELL) - l.ix;
+      const own = long * (0.6 + ((h >>> 20) % 80) / 100);
+      // It rises out of nothing a little ahead of him and lies down again far behind.
+      const way = x0 + own - sx;
+      const there = way > 0 ? 1 - way / front : 1 + way / back;
+      if (there <= 0.05) continue;
+      const n = Math.max(1, Math.round(own / PIECE));
+      for (let p = 0; p < n; p++) {
+        const a = x0 + (own * p) / n;
+        const c = x0 + (own * (p + 1)) / n;
+        if (!open(a) || !open(c)) continue;
+        // It tapers off towards the end that he has left behind.
+        const u = (p + 1) / n;
+        b.pen().ink(tone, bright * sure * Math.min(1, there * 1.6) * Math.min(1, u * 1.7));
+        // As thick straight up and down on a slope as on the flat, or it would hang over the edge there.
+        const deep = u > 0.5 ? thick : 1;
+        const [ya, yc] = [road(a) - lift - deep + 1, road(c) - lift - deep + 1];
+        b.quad(a, ya, c, yc, c, yc + deep, a, ya + deep);
       }
     }
   }

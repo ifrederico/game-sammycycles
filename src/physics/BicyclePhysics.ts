@@ -54,6 +54,8 @@ export interface RideListener {
   onTakeoff?(bike: BicyclePhysics): void;
   onLand?(bike: BicyclePhysics, landing: Landing): void;
   onHop?(bike: BicyclePhysics, strength: number): void;
+  /** He let go right in the bottom of a valley, and the hill pushes back. 1 is exact. */
+  onPush?(bike: BicyclePhysics, strength: number): void;
   onBounce?(bike: BicyclePhysics, platform: Platform, speed: number): void;
   onCrash?(bike: BicyclePhysics, cause: CrashCause): void;
   /** Off one wheel: he or his bicycle hits the road. */
@@ -124,17 +126,34 @@ const REST = 0.2;
 const BRINK = 2.1;
 /** Metres off the road up to which a bump or a hop still belongs to it: a wheel that is up stays up. From here on it is a jump, and he turns. */
 const BUMP = 0.5;
-/** Radians of a turn after which a hand that wants only one has let go. Whoever holds on wants another one: he pulls himself in, and is small after so many seconds. */
-const MORE = 5.6;
+/**
+ * Radians of a turn after which a hand that wants only one has let go. Whoever holds on wants another one: he pulls himself in, and is small after so many
+ * seconds. At the lip his nose points up and where he lands it points down, so two turns forward are a quarter of a turn longer than two back: there he does it sooner.
+ */
+const MORE = { back: 5.6, front: 4.9 };
 const TUCKS = 0.15;
 /** Radians from his flight path, and rad/s, below which nothing is left of a turn: he flies like anybody. */
 const LIES = 0.25;
 const RESTS = 2.5;
+/** Metres down a slope with the button held that belong to a push off its foot. */
+const DEEP = 4;
+/** Seconds into a held climb between which his legs get used to it. */
+const WEARY = [0.2, 0.5] as const;
+/** … and in which nobody is thrown yet, however shaken he is: that is no mistake one could see. */
+const MOMENT = 0.1;
+/** Seconds on one wheel after which it is a wheelie, and no longer the beginning of a flip. */
+const RIDES = 0.3;
 /** Adds flips to the ones that are finished already. The last ones give them all their name. */
 const plus = (before: number, now: number): number => (now ? Math.sign(now) * (Math.abs(before) + Math.abs(now)) : before);
 /** m/s² for somebody who has come off, and m/s at most with which a hole swallows him. A fall is a picture: one has to see it, however heavy he jumps. */
 const FALL = 25;
 const SEEN = 16;
+/** Whoever has run into the far wall of a hole is thrown back by it, hangs there for so many seconds, and then it pulls him down with this. So many metres below its bottom is far enough. */
+const HANGS = 0.09;
+const SWALLOWS = 230;
+const BURIED = 5;
+/** Metres he keeps from both walls of it on his way down, if it is wide enough. */
+const SHAFT = 2;
 /** From this share of what throws him on, a landing is a poor one: one sees it, and the chain is gone. What is less only adds up. */
 const POOR = 0.25;
 /**
@@ -256,6 +275,10 @@ export class BicyclePhysics {
   tuck = 0;
   /** How steep it is what lies under him. */
   private floorTilt = 0;
+  /** This flight is a jump, or will be one in a moment: whoever leans now turns over. */
+  private jumps = false;
+  /** Metres he has come down on his wheels since the button went down. */
+  private pumped = 0;
 
   readonly landing: Landing = {
     quality: 'ok', angleError: 0, impact: 0, airtime: 0, distance: 0, height: 0, slope: 0,
@@ -329,6 +352,7 @@ export class BicyclePhysics {
 
     const released = this.diving && !input.dive;
     const lean = Math.abs(input.lean) > REST ? input.lean : 0;
+    if (input.dive && !this.diving) this.pumped = 0;
     if (lean === 0) this.spent = false;
     const pressed = lean !== 0 && !this.spent && this.leaning * lean <= 0;
     this.leaning = this.spent ? 0 : lean;
@@ -387,17 +411,18 @@ export class BicyclePhysics {
     const spurt = this.spurt && !input.brake && this.tip > -OFF;
     // Whoever presses nothing sits up and lets it roll: a slope gives him little, and the next climb takes it back.
     // What a slope gives, he keeps: a hill pulls on the wheels as a real one does, up and down, and the rest is the wind. A dive is where
-    // speed comes from. Held a moment too long into the climb it costs nothing; held on, he presses his tyres flat into the hill, and it gives
-    // nothing back: that takes a share of his speed with every metre, and his legs with it.
-    // It counts how long he has pressed on this climb in all: a trembling thumb is no way around it.
-    this.late = sin > 0 ? this.late + (input.dive ? dt : 0) : 0;
+    // speed comes from. Held a moment too long into the climb it costs no speed; held on, he presses his tyres flat into the hill, and it gives
+    // nothing back: that takes a share of his speed with every metre.
+    // It counts how long he has pressed on this climb in all: a trembling thumb is no way around it. The bumper of a car is no hill.
+    this.late = sin > 0 && !plat?.bounce ? this.late + (input.dive ? dt : 0) : 0;
     this.burden = input.dive ? smoothstep(P.climbGrace, 2 * P.climbGrace, this.late) : 0;
     let a = spurt && sin > 0 ? 0 : -P.rollGravity * sin * (sin < 0 ? (input.dive ? P.diveSlopeGain : P.coastGain) : 1);
-    if (this.burden > 0) {
-      const lost = P.climbPress * v * v * sin * this.burden;
-      a -= lost;
-      if (this.strain((lost * dt) / P.climbStrain)) return this.crash('wobble');
-    }
+    if (this.burden > 0) a -= P.climbPress * v * v * sin * this.burden;
+    // His legs feel it sooner than his wheels, from the bottom of the valley on: the later he lets go, the more. What hurts is running into the hill
+    // with bent legs. Whoever is still holding halfway up is only slow.
+    const jolt = input.dive ? smoothstep(0, P.climbJolt, this.late) * (1 - smoothstep(...WEARY, this.late)) : 0;
+    // It adds up bit by bit, so here it takes the full measure and not only stars: a moment too late is no hard landing.
+    if (jolt > 0 && this.strain((v * sin * jolt * dt) / P.climbStrain) && this.shaken === 1 && this.late > MOMENT) return this.crash('wobble');
     a -= P.rollingResistance * P.rollGravity * cos;
     a -= P.wind * v * v;
     if (Math.abs(this.tip) > RIDING) a -= P.wheelDrag;
@@ -496,8 +521,11 @@ export class BicyclePhysics {
 
     // Crouching charges a hop. It only fires where the road is level or falling away, so letting go in
     // a valley rolls smoothly into the climb instead of popping off it.
-    if (input.dive) this.load = Math.min(1, this.load + dt / P.hopLoadTime);
-    else {
+    if (input.dive) {
+      this.load = Math.min(1, this.load + dt / P.hopLoadTime);
+      this.pumped -= Math.min(0, this.vy) * dt;
+    } else {
+      if (released) this.push(here);
       if (released && this.canHop() && this.curvature < 0.012) {
         this.hop(cosN, sinN);
         return;
@@ -521,6 +549,30 @@ export class BicyclePhysics {
     const { platform } = this;
     if (platform ? x > platform.x1 : world.ground.isGap(x)) return true;
     return y - (platform ? platform.curve : world.ground).y(x) > 0.02;
+  }
+
+  /**
+   * Whoever lets go right in the bottom of a valley pushes off with the hill, and rolls out of it faster. A moment too soon or too late, and there is
+   * nothing at all: no gain, no loss and nothing to be heard. It takes legs that are bent all the way, and a slope he has come down with the button held.
+   */
+  private push(road: Curve): void {
+    const { pumped } = this;
+    this.pumped = 0;
+    if (this.load < 1 || pumped < DEEP || this.curvature <= 0) return;
+    // Seconds to the bottom, or since then, on the bend he is in.
+    let x = this.x;
+    for (let i = 0; i < 3; i++) {
+      const m = road.slope(x);
+      const bend = road.curvature(x) * (1 + m * m) ** 1.5;
+      if (bend <= 0) return;
+      x -= m / bend;
+    }
+    const strength = 1 - Math.abs(x - this.x) / this.vx / PHYSICS.pushSeconds;
+    // Less than half of it would be neither fish nor fowl: something to be heard, and nothing to be felt.
+    if (strength < 0.5) return;
+    this.speed *= 1 + PHYSICS.pushGain * strength;
+    this.legsVel -= 7 * strength;
+    this.listener.onPush?.(this, strength);
   }
 
   /** Both wheels belong to the road again. */
@@ -674,7 +726,7 @@ export class BicyclePhysics {
     else this.angVel = clamp(this.angVel, -3, 2) * 0.6;
     this.settle();
     this.flipped = 0;
-    this.turned = false;
+    this.turned = this.jumps = false;
     if (holds) {
       this.oneWheel = metres;
       this.poise = poise;
@@ -717,6 +769,8 @@ export class BicyclePhysics {
     this.load = input.dive ? Math.min(1, this.load + dt / P.hopLoadTime) : Math.max(0, this.load - dt * 5);
 
     const before = this.angle;
+    // A button that was meant for this jump turns him at once. Whoever has been riding on one wheel for a while wants to keep it up, and goes on over a crest.
+    if (this.leaning !== 0 && this.poise < RIDES) this.jumps ||= this.soars(world);
     if (this.leaning !== 0 && !this.skims) this.turn(pressed, dt);
     else {
       let flat = clamp(Math.atan2(this.vy, Math.max(4, this.vx)), -0.95, 0.75) * 0.88 - (input.dive ? 0.06 : 0);
@@ -748,6 +802,7 @@ export class BicyclePhysics {
     const above = (this.rearY + this.frontY) / 2;
     this.room = Math.max(this.room, this.air(world, mid, above));
     this.lift = Math.max(this.lift, this.over(world) - this.stood);
+    this.jumps ||= this.lift >= BUMP;
     if (this.airTime > 0.07 && this.room > AIR) this.announceTakeoff();
 
     // Subway ceiling.
@@ -834,12 +889,12 @@ export class BicyclePhysics {
 
   /** He holds a wheel up over a bump or a hop: that is still riding. */
   private get skims(): boolean {
-    return this.mode === 'air' && this.leaning !== 0 && this.lift < BUMP;
+    return this.mode === 'air' && this.leaning !== 0 && !this.jumps;
   }
 
   /** He is as good as round, and still holds on. */
   private get goesOn(): boolean {
-    return this.mode === 'air' && this.leaning !== 0 && !this.skims && Math.abs(this.angle - Math.atan2(this.vy, Math.max(4, this.vx))) > MORE;
+    return this.mode === 'air' && this.leaning !== 0 && !this.skims && Math.abs(this.angle - Math.atan2(this.vy, Math.max(4, this.vx))) > (this.leaning > 0 ? MORE.front : MORE.back);
   }
 
   /**
@@ -870,8 +925,14 @@ export class BicyclePhysics {
   }
 
   /** How far he is above the road, square to it: on a steep hill that is much less than straight down. */
-  private over(world: RideWorld): number {
-    return this.air(world, this.cx, this.cy) / Math.hypot(1, world.ground.slope(this.cx));
+  private over(world: RideWorld, x = this.cx, y = this.cy): number {
+    return this.air(world, x, y) / Math.hypot(1, world.ground.slope(x));
+  }
+
+  /** Whether the way he flies takes him off the road by more than a bump does, within a blink. */
+  private soars(world: RideWorld): boolean {
+    const t = PHYSICS.turnAhead;
+    return this.over(world, this.cx + this.vx * t, this.cy + (this.vy - 0.5 * this.pull(this.diving) * t) * t) - this.stood >= BUMP;
   }
 
   /** Whether the road is still falling away under him just after the crest. Only who comes closer to it again can land. */
@@ -942,7 +1003,7 @@ export class BicyclePhysics {
       out.perfect =
         slope < -P.perfectMinSlopeDeg * DEG && off <= this.perfectWindow(t) && this.airTime + t >= P.perfectMinAirtime && room >= P.perfectMinHeight;
       const into = Math.hypot(vx, down) * Math.sin(off * DEG);
-      out.rough = !out.perfect && this.hardness(into) > POOR;
+      out.rough = !out.perfect && this.hardness(into, this.airTime + t) > POOR;
       return true;
     }
     return false;
@@ -970,9 +1031,9 @@ export class BicyclePhysics {
     return dive ? P.gravity * P.diveGravity : P.gravity;
   }
 
-  /** Shaken through: the next hard one throws him. A quiet moment or a perfect flight brings him round. */
+  /** Shaken through, and everybody can see it: the next hard landing throws him, and before that none does. A quiet while or a perfect flight brings him round. */
   get dizzy(): boolean {
-    return this.shaken > 0.4;
+    return this.shaken > 0.7;
   }
 
   /** Degrees between flight path and slope that still count as perfect, now or a moment `ahead` with the same button. */
@@ -1005,30 +1066,35 @@ export class BicyclePhysics {
 
   /**
    * How hard it is to come down with so many m/s straight into the road: up to 0 his legs take it, at 1 it throws him. It counts as energy does, with
-   * its square, so the same careless landing costs nothing at an easy pace, shakes him at a fast one and throws him at a mad one.
+   * its square, so the same careless landing costs nothing at an easy pace, shakes him at a fast one and throws him at a mad one. After a hop of a few
+   * tenths of a second there is little of it, or whoever dives at once, and hops from slope to slope, would be worse off than whoever is slow.
    */
-  hardness(into: number): number {
+  hardness(into: number, seconds: number): number {
     const P = PHYSICS;
     const legs = P.shakeImpact * P.shakeImpact;
-    return (into * into - legs) / (P.crashImpact * P.crashImpact - legs);
+    return ((into * into - legs) / (P.crashImpact * P.crashImpact - legs)) * clamp01(seconds / P.hopSeconds) ** 1.5;
   }
 
-  /** He takes so much more of what he can take. True if that was too much, and he has seen it coming. */
+  /**
+   * He takes so much more of what he can take. True if he has seen stars for a moment: two hard ones within half a second are one mistake, and nobody could
+   * have done anything about the second.
+   */
   private strain(share: number): boolean {
     if (this.safeTime > 0) return false;
     this.shaken = Math.min(1, this.shaken + share);
-    // Two of them within half a second are one mistake. He gets the time to see that the next one will be too much.
-    return this.shaken === 1 && this.dizzyFor >= PHYSICS.warnSeconds;
+    return this.dizzyFor >= PHYSICS.warnSeconds;
   }
 
-  /** What the road gives back shakes him. Returns why he fell, if he did. */
+  /** What the road gives back shakes him. Returns why he fell, if he did: small ones add up, but only a hard one, the kind that ends a combo, throws him. */
   private knock(into: number): CrashCause | null {
     const P = PHYSICS;
-    const hard = this.hardness(into);
+    const hard = this.hardness(into, this.airTime);
     if (hard <= 0 || this.safeTime > 0) return null;
     if (hard >= 1) return 'impact';
-    if (hard > POOR) this.wobbleTime = P.wobbleSeconds;
-    return this.strain(hard) ? 'wobble' : null;
+    const warned = this.strain(hard);
+    if (hard <= POOR) return null;
+    this.wobbleTime = P.wobbleSeconds;
+    return warned ? 'wobble' : null;
   }
 
   /**
@@ -1120,7 +1186,7 @@ export class BicyclePhysics {
           this.crash(why);
           return true;
         }
-        if (!lucky && this.hardness(into) > POOR) quality = 'poor';
+        if (!lucky && this.hardness(into, this.airTime) > POOR) quality = 'poor';
         else if (this.turned && askew > P.roughTiltDeg * DEG) {
           // Not quite round, or a little too far: he saves it, but nobody claps.
           quality = 'poor';
@@ -1299,8 +1365,9 @@ export class BicyclePhysics {
     }
     this.crashTime += dt;
     if (this.lake > -Infinity) return this.float(world, dt);
-    this.vy -= FALL * dt;
-    const { gap, x1, lake, bottom } = world.ground.find(this.cx);
+    const { gap, x0, x1, lake, bottom } = world.ground.find(this.cx);
+    const deep = gap && !lake && this.cy < world.ground.y(x1) + BIKE.comHeight && !this.deckBelow(world);
+    this.vy -= (deep && this.crashTime > HANGS ? SWALLOWS : FALL) * dt;
     if (lake && this.cy < bottom) {
       // Off the far bank and in. The clock starts again, or he would be out before he has come up.
       this.lake = bottom;
@@ -1314,8 +1381,15 @@ export class BicyclePhysics {
       this.vx = 0;
     }
     this.cy += this.vy * dt;
+    if (deep) {
+      // Down the middle, where it is widest.
+      const room = Math.min(SHAFT, (x1 - x0) / 2);
+      this.cx = damp(this.cx, clamp(this.cx, x0 + room, x1 - room), 9, dt);
+      this.cy = Math.max(this.cy, bottom - BURIED);
+    }
     this.angle += this.crashSpin * dt;
-    this.speed = Math.hypot(this.vx, this.vy);
+    // Down there he gets nowhere: neither the camera nor the wind may take it for a ride.
+    this.speed = deep ? Math.abs(this.vx) : Math.hypot(this.vx, this.vy);
     this.pedalling = false;
     const plat = this.deckBelow(world);
     // He comes to rest on what he fell on, and does not slide off the end of it.

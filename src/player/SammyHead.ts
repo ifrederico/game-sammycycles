@@ -141,6 +141,21 @@ const HELMETS: Record<HelmetStyle, { x: number; y: number; rows: readonly string
   },
 };
 
+/** Pixels by which the brow of a slipped helmet goes up, and its back down. */
+const SLIP = { up: 5, down: 3 } as const;
+/**
+ * A helmet that has slipped to the back of his head: every column of it moves by whole pixels, so that its edges stay clean. What it has covered before comes
+ * out in front of it.
+ */
+const slipped = (rows: readonly string[]): string[] => {
+  const wide = Math.max(...rows.map((row) => row.length));
+  const out = Array.from({ length: rows.length + SLIP.up + SLIP.down }, () => new Array<string>(wide).fill('.'));
+  rows.forEach((row, y) => [...row].forEach((c, x) => (out[y + SLIP.up + SLIP.down - Math.round((x / (wide - 1)) * (SLIP.up + SLIP.down))]![x] = c)));
+  return out.map((row) => row.join(''));
+};
+/** His brow, and the hair that falls into it. */
+const BROW = ['.....hhhhhhhh...', '...hhHHHHHHhhh..', '..hHHHhHHhhHHhh.', '..hHHhhHhhShHhS.', '.hHHhhSShSSShSS.'];
+
 const W = 30;
 const H = 24;
 const OX = 7;
@@ -171,7 +186,8 @@ const quarter = (rows: readonly string[], q: number): readonly string[] => {
 };
 
 export class Head {
-  private readonly skull: PixelSprite;
+  /** As it should sit, and slipped. */
+  private readonly skulls: readonly [PixelSprite, PixelSprite];
   private readonly key: Readonly<Record<string, number>>;
   private readonly cuts = new Map<number, HeadCut>();
 
@@ -184,20 +200,23 @@ export class Head {
       e: INK, w: 0xffffff, m: 0x7a2b35, t: 0xe2566a,
     };
     const h = HELMETS[style];
-    this.skull = paint(W, H, PX, PY, this.key, [[OX, OY + 7, SKULL], [OX + h.x, OY + h.y, h.rows]]);
+    this.skulls = [
+      paint(W, H, PX, PY, this.key, [[OX, OY + 7, SKULL], [OX + h.x, OY + h.y, h.rows]]),
+      paint(W, H, PX, PY, this.key, [[OX, OY + 7, SKULL], [OX, OY + 2, BROW], [Math.max(0, OX + h.x - 2), OY + h.y - SLIP.up, slipped(h.rows)]]),
+    ];
   }
 
-  /** The head with this face, turned to the left by so many steps. */
-  cut(face: Face, step: number): HeadCut {
+  /** The head with this face, turned to the left by so many steps. `askew`: his helmet has slipped. */
+  cut(face: Face, step: number, askew = false): HeadCut {
     step = ((step % HEAD_STEPS) + HEAD_STEPS) % HEAD_STEPS;
-    const id = FACE_NAMES.indexOf(face) * HEAD_STEPS + step;
+    const id = (FACE_NAMES.indexOf(face) * 2 + (askew ? 1 : 0)) * HEAD_STEPS + step;
     let c = this.cuts.get(id);
-    if (!c) this.cuts.set(id, (c = this.make(face, step)));
+    if (!c) this.cuts.set(id, (c = this.make(face, step, this.skulls[askew ? 1 : 0])));
     return c;
   }
 
-  private make(face: Face, step: number): HeadCut {
-    const { skull, key } = this;
+  private make(face: Face, step: number, skull: PixelSprite): HeadCut {
+    const { key } = this;
     const angle = (step / HEAD_STEPS) * Math.PI * 2;
     const c = Math.cos(angle);
     const s = Math.sin(angle);

@@ -76,12 +76,16 @@ const wire: Piece = [300, 9, (b) => {
   for (let i = 0; i < 300; i++) b.rect(i, Math.round(1 + (1 - ((i - 150) / 150) ** 2) * 5), 1, 2, IRON[1]);
 }, 150, 0];
 
-/** The light on its arm over the right lane. */
-const mast: Piece = [68, 118, (b) => {
-  b.rect(59, 4, 5, 114, IRON[2]).vline(59, 4, 114, IRON[4]).vline(63, 4, 114, IRON[0]).rect(56, 104, 11, 14, IRON[2]).rect(56, 104, 11, 1, IRON[4]);
-  for (let i = 0; i < 50; i++) b.rect(10 + i, Math.round(9 - Math.sin((i / 50) * Math.PI * 0.9) * 4), 1, 3, IRON[i % 9 ? 2 : 3]);
-  lights(b, 0, 10, 'green');
-}, 61, 118];
+/** The light on its arm, which reaches `arm` pixels from the post over the road, and with `back` pixels to the other side for the board. */
+const mast = (arm: number, back = 0): Piece => {
+  const x = arm + 9;
+  return [x + 9 + back, 118, (b) => {
+    b.rect(x, 4, 5, 114, IRON[2]).vline(x, 4, 114, IRON[4]).vline(x + 4, 4, 114, IRON[0]).rect(x - 3, 104, 11, 14, IRON[2]).rect(x - 3, 104, 11, 1, IRON[4]);
+    for (let i = 0; i < arm; i++) b.rect(10 + i, Math.round(9 - Math.sin((i / arm) * Math.PI * 0.9) * 4), 1, 3, IRON[i % 9 ? 2 : 3]);
+    if (back) b.rect(x + 5, 9, back + 4, 3, IRON[2]).hline(x + 5, 9, back + 4, IRON[4]);
+    lights(b, 0, 10, 'green');
+  }, x + 2, 118];
+};
 
 /** The green board that hangs beside it. */
 const board = (name: string): Piece => {
@@ -272,14 +276,21 @@ const canopy = (c: number, no: string): Piece => {
   }, 0, 46];
 };
 
-/** The marquee from its end. */
-const marquee: Piece = [58, 66, (b) => {
+/** What the boards at the crossings say, one after the other: down through Harlem, on to the square, and west to the river. */
+export const STREETS = {
+  h: ['125 ST', '124 ST', '123 ST', '122 ST', '121 ST', '120 ST', '119 ST'],
+  s: ['47 ST', '46 ST', '45 ST', '44 ST', '43 ST', '42 ST'],
+  w: ['8 AV', '9 AV', '10 AV', '11 AV', '12 AV'],
+} as const;
+
+/** The marquee from its end, and what is on tonight. */
+const marquee = (above: string, below: string): Piece => [58, 66, (b) => {
   // A round crown with a pair of quavers in it.
   b.oval(29, 13, 15, 13, 0x5a1a34).oval(29, 13, 13, 11, 0xf6be38, GLOW);
   b.rect(25, 4, 9, 3, 0x5a1a34, GLOW).rect(25, 4, 1, 8, 0x5a1a34, GLOW).rect(33, 4, 1, 7, 0x5a1a34, GLOW).rect(23, 10, 3, 3, 0x5a1a34, GLOW).rect(31, 9, 3, 3, 0x5a1a34, GLOW);
   b.rect(0, 14, 58, 34, 0x8c2038).rect(0, 14, 58, 3, 0xe25a50).rect(5, 20, 48, 22, C.paper, GLOW).rect(0, 46, 58, 4, 0x4a1a34);
-  sayIn(b, 5, 48, 23, 'OPEN MIC', 0x8c2038, 1, 1, GLOW, TINY);
-  sayIn(b, 5, 48, 33, 'TONIGHT', 0x2b2746, 1, 1, GLOW, TINY);
+  sayIn(b, 5, 48, 23, above, 0x8c2038, 1, 1, GLOW, TINY);
+  sayIn(b, 5, 48, 33, below, 0x2b2746, 1, 1, GLOW, TINY);
   bulbs(b, 1, 16, 56, 32, 0xffe08a, 7, 2);
   b.rect(2, 50, 54, 3, LAMP, GLOW);
 }, 0, 50];
@@ -418,15 +429,18 @@ const unpainted = (who: string, b: Bitmap): Bitmap => {
 const PIECES: Readonly<Record<string, Piece>> = {
   'tree-0': tree(4, GREENS.leaf, 3), 'tree-1': tree(8, SHADE, -2), 'tree-2': tree(12, GREENS.turn, 2),
   lamp: cobra, lantern,
-  'light-red': waiting('red'), 'light-green': waiting('green'), wire, mast, 'board-h': board('125 ST'), 'board-s': board('42 ST'), 'board-w': board('10 AV'),
+  'light-red': waiting('red'), 'light-green': waiting('green'), wire, 'mast-h': mast(50), 'mast-s': mast(50), 'mast-w': mast(22, 34),
+  ...Object.fromEntries(Object.entries(STREETS).flatMap(([where, names]) => names.map((name, i) => [`board-${where}-${i}`, board(name)]))),
   'corner-h': corner('LENOX AV'), 'corner-s': corner('7 AV'), 'corner-w': corner('42 ST'),
-  pennants, 'bulb-line': bulbLine, 'sheet-ride': sheet('RIDE ON!', 0xf6be38, 0x2b2746), finish, truss,
+  pennants, 'bulb-line': bulbLine, 'sheet-ride': sheet('RIDE ON!', 0xf6be38, 0x2b2746), 'sheet-race': sheet('TO THE RIVER', 0x7a1c4a, 0xfff6dc), finish, truss,
   ...SMALL,
   'stoop-0': stoop([0x4a3040, 0x74463e, 0xa8674c, 0xc08058, 0xe4b080], 1), 'stoop-1': stoop([0x6a5660, 0xa8886c, 0xdcbf90, 0xeed6a8, 0xfff0cc], 2), 'stoop-2': stoop([0x6a5660, 0xa8886c, 0xdcbf90, 0xeed6a8, 0xfff0cc], 3),
   'canopy-0': canopy(0x2f6e52, '75'), 'canopy-1': canopy(0x8c2f3c, '301'), 'canopy-2': canopy(0x2b3a72, '7'),
-  marquee,
+  marquee: marquee('OPEN MIC', 'TONIGHT'), 'marquee-1': marquee('BIG BAND', 'AT NINE'),
   'blade-jazz': blade('JAZZ', 0x3b2460, 0xffc24a, 1), 'blade-open': blade('OPEN', 0x1f4a48, 0xffe27a, 2), 'blade-fish': blade('FISH', 0x1f4a72, 0x9ff0f0, 5),
-  'blade-hotel': blade('HOTEL', 0x5a1f4c, 0xff9ac0, 6, 3), 'blade-tea': blade('TEA', 0x2f5a3c, 0xffe27a, 8), 'blade-24': blade('24 HRS'.replace(' ', ''), 0x5a2434, 0xff8a5c, 10),
+  'blade-hotel': blade('HOTEL', 0x5a1f4c, 0xff9ac0, 6, 3), 'blade-soul': blade('SOUL', 0x5a2434, 0xffc24a, 1), 'blade-swing': blade('SWING', 0x1f4a48, 0xff9ac0, 1),
+  'blade-books': blade('BOOKS', 0x5a3a24, 0xffe27a, 5), 'blade-deli': blade('DELI', 0x2b3a72, 0xffe27a, 10), 'blade-cafe': blade('CAFE', 0x4a2c3c, 0xffc24a, 8), 'blade-shows': blade('SHOWS', 0x3b2460, 0x9ff0f0, 2),
+  'blade-pizza': blade('PIZZA', 0x7a2434, 0xffe27a, 6), 'blade-buns': blade('BUNS', 0x1f4a48, 0xffc8a0, 5), 'blade-live': blade('LIVE', 0x1f4a72, 0xff9ac0, 8), 'blade-tea': blade('TEA', 0x2f5a3c, 0xffe27a, 8), 'blade-24': blade('24 HRS'.replace(' ', ''), 0x5a2434, 0xff8a5c, 10),
   record: disc((b) => {
     b.oval(23, 20, 16, 16, INK).ring(23, 20, 12, 1, 0x4d5b7e).ring(23, 20, 9, 1, 0x4d5b7e).oval(23, 20, 6, 6, 0xf04444, GLOW).oval(23, 20, 1.5, 1.5, INK).rect(16, 9, 5, 2, 0x8797b2);
   }),

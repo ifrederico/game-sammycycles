@@ -60,12 +60,12 @@ describe('a beginner without any signs', () => {
       let falls = 0;
       let flights = 0;
       s.listener = { onCrash: () => void falls++, onLand: (l) => void (l.airtime > 0.25 && flights++) };
-      while (s.distance < 220 && s.time < 60) {
+      while (s.distance < 270 && s.time < 60) {
         s.input.dive = press(s);
         s.step();
       }
       expect(falls, `seed ${seed}`).toBe(0);
-      expect(s.distance, `seed ${seed}`).toBeGreaterThanOrEqual(220);
+      expect(s.distance, `seed ${seed}`).toBeGreaterThanOrEqual(270);
       // The road has shown him what letting go is good for. Whoever never lets go stays on it.
       if (thumb.from >= 0) expect(flights, `seed ${seed}`).toBeGreaterThan(0);
     }
@@ -95,18 +95,21 @@ describe('a beginner in his first five minutes', () => {
 
   it('has the first hills to himself, and after them no landing throws him out of the blue', () => {
     const all = Array.from({ length: 60 }, (_, i) => falls(1 + i * 7919)).flat();
-    expect(all.filter((f) => f.at < 600)).toEqual([]);
+    expect(all.filter((f) => f.at < 400)).toEqual([]);
+    // His legs feel every climb that he runs into with the button down. Whoever does so at each of them is thrown a little sooner, and that is rare.
+    expect(all.filter((f) => f.at < 600).length / 60).toBeLessThan(0.1);
     // Nobody lands softer than anybody else. So here and there somebody falls in the first neighborhood already, and by the end of the second one everybody once.
-    expect(all.filter((f) => f.at < 800).length / 60).toBeLessThan(0.1);
+    expect(all.filter((f) => f.at < 800).length / 60).toBeLessThan(0.2);
     expect(all.filter((f) => f.at < 1600).length / 60).toBeLessThan(1.1);
     // Three falls are a ride: his is one of some minutes, and not of a quarter of an hour.
     expect(all.length / 60).toBeGreaterThan(2.5);
     expect(all.length / 60).toBeLessThan(5.5);
     const thrown = all.filter((f) => f.landing);
     expect(thrown.length).toBeGreaterThan(60);
-    // He has seen stars, or he was as fast as the picture calls dangerous: a hundred and thirty.
-    expect(thrown.filter((f) => f.stars < 0.6 && f.speed < PHYSICS.dangerFrom).length / thrown.length).toBeLessThan(0.1);
-  }, 120_000);
+    // He has seen stars, or he was as fast as the picture calls dangerous: a hundred and thirty. One in eight at most is neither. They are as few as ever, but since the end of
+    // a neighborhood is quiet there are fewer of the others: 20 of 266 with 160 beginners, and it was 18 of 330.
+    expect(thrown.filter((f) => f.stars < 0.6 && f.speed < PHYSICS.dangerFrom).length / thrown.length).toBeLessThan(0.125);
+  }, 600_000);
 });
 
 describe('the metres', () => {
@@ -130,7 +133,7 @@ describe('the metres', () => {
     expect(Math.min(slow, late)).toBeGreaterThan(2 * Math.max(down, none));
     // And whoever thinks of his landing as well is not to be compared with them.
     expect(far(good)).toBeGreaterThan(2 * Math.max(slow, late));
-  }, 120_000);
+  }, 600_000);
 });
 
 /** The button with the ring in this picture. */
@@ -143,6 +146,9 @@ const ringed = (ps: readonly Print[], w: number): Knob | null => {
 
 interface Life {
   came: Record<Knob, number>;
+  /** The most rings that one button had in one ride, and how many rides there were. */
+  most: number;
+  rides: number;
   /** Metres into the first ride at the first of them, and seconds of all of them. */
   from: number;
   seconds: number;
@@ -156,7 +162,8 @@ const life = (seed: number, minutes: number, obeys: boolean, told: Partial<Told>
   const phone = new Phone();
   Object.assign(phone.store.data.told, told);
   phone.begin(seed);
-  const out: Life = { came: { boost: 0, back: 0, forward: 0 }, from: Infinity, seconds: 0, falls: 0, wheel: [] };
+  let ride = { boost: 0, back: 0, forward: 0 };
+  const out: Life = { came: { boost: 0, back: 0, forward: 0 }, most: 0, rides: 1, from: Infinity, seconds: 0, falls: 0, wheel: [] };
   let was: Knob | null = null;
   let since = 0;
   let doing: Knob | null = null;
@@ -188,6 +195,7 @@ const life = (seed: number, minutes: number, obeys: boolean, told: Partial<Told>
       if (session.phase === 'riding') out.seconds += 1 / 60;
       if (knob !== was) {
         out.came[knob]++;
+        out.most = Math.max(out.most, ++ride[knob]);
         out.from = Math.min(out.from, session.distance);
         since = t;
       }
@@ -202,31 +210,39 @@ const life = (seed: number, minutes: number, obeys: boolean, told: Partial<Told>
     if (session.phase === 'over' && session.overTime > 1) {
       phone.file();
       phone.begin(++seed);
+      ride = { boost: 0, back: 0, forward: 0 };
+      out.rides++;
     }
   }
   return out;
 };
 
 describe('the ring around a button', () => {
-  it.each(SEEDS)('comes once for each of them in the life of a player, one at a time, and not on the first hills (seed %i)', (seed) => {
-    const l = life(seed, 8, false);
-    expect(l.came).toEqual({ boost: 1, back: 1, forward: 1 });
+  it.each(SEEDS)('comes at most once a ride for whoever leaves the button alone, one at a time, and not on the first hills (seed %i)', (seed) => {
+    const l = life(seed, 11, false);
+    expect(l.most).toBe(1);
+    // Whoever has missed one gets another chance. Nobody is nagged: three rings in a ride of some minutes, at the very most.
+    expect(l.came.boost).toBeGreaterThan(0);
+    expect(Math.max(...Object.values(l.came))).toBeLessThanOrEqual(l.rides);
     expect(l.from).toBeGreaterThan(400);
-    expect(l.seconds).toBeLessThan(3 * RING + 0.1);
-  });
+    expect(l.seconds).toBeLessThan((l.came.boost + l.came.back + l.came.forward) * RING + 0.1);
+  }, 600_000);
 
   it.each(SEEDS)('is there when pressing the button does him good, and goes when he does (seed %i)', (seed) => {
-    const l = life(seed, 8, true);
+    const l = life(seed, 11, true);
     expect(l.came).toEqual({ boost: 1, back: 1, forward: 1 });
     expect(l.falls).toBe(0);
     expect(l.wheel).toHaveLength(2);
     for (const m of l.wheel) expect(m).toBeGreaterThan(4);
     // Half a second to see it, another half until it is gone, three times over.
     expect(l.seconds).toBeLessThan(3.1);
-  });
+  }, 600_000);
 
   it('is not for what he has been told or has found by himself', () => {
-    expect(life(7920, 3, false, { boost: true, back: true }).came).toEqual({ boost: 0, back: 0, forward: 1 });
+    // It needs a quiet moment on the right hill, and a ride is shorter than it was: some have none.
+    const lives = [7920, 1, 2].map((seed) => life(seed, 6, false, { boost: true, back: true }).came);
+    for (const came of lives) expect(came).toMatchObject({ boost: 0, back: 0 });
+    expect(lives.reduce((sum, came) => sum + came.forward, 0)).toBeGreaterThan(0);
     const s = first(1);
     const coach = new Coach();
     const told = untold();

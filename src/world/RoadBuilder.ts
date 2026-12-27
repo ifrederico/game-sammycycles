@@ -99,10 +99,10 @@ export class RoadBuilder {
     return this;
   }
 
-  /** Missing road. The far side starts `dy` higher or lower with slope `m1`. `lake` metres below the lower edge there may be water. */
-  gap(dx: number, dy: number, m1: number, lake = 0): this {
+  /** Missing road. The far side starts `dy` higher or lower with slope `m1`. `water` metres below the lower edge there may be some: a lake that carries him, or a cut that he goes under in. */
+  gap(dx: number, dy: number, m1: number, water = 0, lake = false): this {
     this.to(this.x + dx, this.y + dy, m1, 0, true);
-    if (lake) Object.assign(this.curve.spans[this.curve.spans.length - 1]!, { depth: lake, lake: true });
+    if (water) Object.assign(this.curve.spans[this.curve.spans.length - 1]!, { depth: water, lake });
     return this;
   }
 

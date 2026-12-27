@@ -171,6 +171,8 @@ export class Moments {
     if (!tail || !front) return;
     const head = Math.round(lerp(r.viewW + (parts + 3) * gap, -64, u));
     const fog = air.fog[3]! + 0.06;
+    // It is lit from inside, like the lanterns: where the shops end it goes on shining through the dark.
+    const lit = 0.5 * air.lamps;
     const { ground } = track;
     // The pavement where it passes, smoothed: cloth does not follow every kerb.
     const floor = (x: number): number => l.Y(Math.round(ground.y(clamp((l.ix + x) / PPM, ground.x0, ground.x1)) * PPM)) - 15;
@@ -178,8 +180,6 @@ export class Moments {
       const x = head - i * gap;
       return (floor(x - 24) + floor(x) + floor(x + 24)) / 3 - 50 + Math.sin(time * 5 - i * 0.62) * 6;
     };
-    // It is on its way as well, so it does not rush past like the houses do.
-    r.sharpen(0.2);
     // Carriers first: one under the head, then one under every other hoop.
     for (let i = parts + 1; i >= -1; i -= 2) {
       const x = head - i * gap + (i < 0 ? 4 : 0);
@@ -192,12 +192,14 @@ export class Moments {
       b.pen().fog(fog).above().ink(0x141a30).rect(x + 4, top, 4, foot - 9 - top);
       b.ink(R.wood[3]).rect(x + 5, top, 2, foot - 10 - top);
     }
-    b.pen().fog(fog).above().sprite(tail, head - (parts + 0.4) * gap, cloth(parts + 1));
+    b.pen().fog(fog).above().glow(lit).sprite(tail, head - (parts + 0.4) * gap, cloth(parts + 1));
     for (let i = parts; i >= 1; i--) {
       const s = this.s(`parade-body-${(i >> 1) & 1}`);
-      if (s) b.pen().fog(fog).above().sprite(s, head - i * gap, cloth(i));
+      if (s) b.pen().fog(fog).above().glow(lit).sprite(s, head - i * gap, cloth(i));
+      if (i % 4 === 1) r.lights.round(head - i * gap, Math.round(cloth(i)) + 20, 44, 0xff7a50, 0.35 * air.lamps);
     }
-    b.pen().fog(fog).above().sprite(front, head, cloth(0) - 4);
+    b.pen().fog(fog).above().glow(lit).sprite(front, head, cloth(0) - 4);
+    r.lights.round(head + 10, Math.round(cloth(0)) + 14, 60, 0xffa060, 0.45 * air.lamps);
     // Confetti in its wake.
     const bits = this.calm ? 0 : 46;
     for (let i = 0; i < bits; i++) {
@@ -206,6 +208,5 @@ export class Moments {
       const cx = head - 10 - ((h >>> 5) % (parts * gap)) + Math.sin(time * 3 + i) * 4;
       b.pen().fog(fog).above().ink(FIRE[h % 5]![0], 1 - t).rect(Math.round(cx), Math.round(cloth(6) - 34 + t * 84), 2, (Math.floor(time * 8) + i) & 1 ? 1 : 2);
     }
-    r.sharpen(1);
   }
 }

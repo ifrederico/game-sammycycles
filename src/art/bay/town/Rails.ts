@@ -120,56 +120,64 @@ const door = (b: Pen, x: number, id: number, t: Ramp): void => {
   b.vline(x + 5, top + 13, 6, BRASS[3]).vline(x + 7, top + 13, 6, BRASS[3]);
 };
 
-/** A streamlined car of the 1940s: all corners round, a leaning windscreen, a belt that swoops down to the lamp. */
-const streetcar = (v: Livery): Pen => {
-  const w = 152;
+/** Pixels from bumper to bumper of one part of a streetcar. */
+const PART = 48;
+
+/**
+ * A streamlined car of the 1940s: all corners round, a leaning windscreen, a belt that swoops down to the lamp. It is jointed: a nose, a middle and
+ * a tail, each on a truck of its own, or no hill could be right for all of its wheels. The bellows between them are drawn as it drives (`View.tram`).
+ */
+const streetcar = (v: Livery, part: 'nose' | 'middle' | 'tail'): Pen => {
+  const w = PART;
   const h = 64;
   const b = new Pen(w, h);
   const y = (up: number): number => h - up;
-  // Trucks behind the skirt.
-  for (const x of [22, 104]) {
-    slab(b, x, 1, 26, 7, IRON[0]);
-    for (const k of [5, 21]) b.oval(x + k, y(4), 4, 4, IRON[1]).oval(x + k, y(4), 2, 2, IRON[3]);
-  }
-  hull(b, raise(b, [[1, 6], [1, 24], [3, 32], [8, 37.5], [15, 40], [130, 40], [138, 38], [144, 31], [149, 21], [150, 14], [149, 6]]), v.high);
+  // The truck behind the skirt.
+  slab(b, 11, 1, 26, 7, IRON[0]);
+  for (const k of [16, 32]) b.oval(k, y(4), 4, 4, IRON[1]).oval(k, y(4), 2, 2, IRON[3]);
+  const nose = [[24, 40], [34, 38], [40, 31], [45, 21], [46, 14], [45, 6]] as const;
+  const tail = [[1, 6], [1, 24], [3, 32], [8, 37.5], [15, 40]] as const;
+  // Where two parts meet the roof is rounded off, so that they do not knock their heads together in a valley.
+  hull(b, raise(b, [...(part === 'tail' ? tail : [[1, 6], [1, 36], [4, 40]] as const), ...(part === 'nose' ? nose : [[43, 40], [46, 36], [46, 6]] as const)]), v.high);
   // Two colours. The lower one swoops down to a point under the lamp.
-  for (let x = 1; x < 151; x++) {
-    const top = x > 132 ? 19 - (x - 132) * 0.42 : 19;
+  for (let x = 1; x < w - 1; x++) {
+    const top = part === 'nose' && x > 28 ? 19 - (x - 28) * 0.42 : 19;
     for (let up = 6; up < top; up++) {
       if (b.mat(x, y(up + 1)) === 0) continue;
       b.dot(x, y(up + 1), up < 8 ? v.low[1] : up > top - 2 ? v.low[3] : v.low[2]);
     }
     if (b.mat(x, y(top + 1))) b.dot(x, y(top + 1), v.line);
   }
-  for (const x of [22, 104]) for (let i = 0; i < 26; i++) for (let up = 6; up < 9; up++) if (i > 1 && i < 24) b.dot(x + i, y(up), IRON[0]);
-  // Windows: a long row, and small ones for those who stand.
-  b.rect(10, y(33), 122, 12, INK);
-  for (let i = 0; i < 9; i++) {
-    const x = 11 + i * 12;
-    if (i === 5) continue;
-    paneRect(b, x, y(32), 10, 10, SALOON);
-    b.rect(x, y(36), 10, 2, 0x6f94b4, MAT.window + SALOON);
+  for (let i = 13; i < 35; i++) for (let up = 6; up < 9; up++) b.dot(i, y(up), IRON[0]);
+  // Windows: a row of them, and small ones for those who stand.
+  const [from, panes] = part === 'nose' ? [3, 1] : part === 'middle' ? [5, 3] : [9, 3];
+  b.rect(from - 1, y(33), panes * 12, 12, INK);
+  for (let i = 0; i < panes; i++) {
+    paneRect(b, from + i * 12, y(32), 10, 10, SALOON);
+    if (part === 'tail') b.rect(from + i * 12, y(36), 10, 2, 0x6f94b4, MAT.window + SALOON);
   }
-  for (const [i, who] of [[0, PASSENGER], [1, DRIVER], [3, PASSENGER], [4, CAP_DRIVER], [6, DRIVER], [8, PASSENGER]] as const) sitter(b, 13 + i * 12, y(28), who, 0x26304f);
-  // Folding doors in the middle and in front.
-  for (const x of [70, 118]) {
-    door(b, x, SALOON, v.low);
+  const aboard = part === 'nose' ? [PASSENGER] : part === 'middle' ? [DRIVER, null, PASSENGER] : [PASSENGER, DRIVER, null];
+  aboard.forEach((who, i) => who && sitter(b, from + 2 + i * 12, y(28), who, 0x26304f));
+  if (part === 'nose') {
+    door(b, 14, SALOON, v.low);
+    // The windscreen leans back, with the driver behind it.
+    pane(b, raise(b, [[29, 22], [29, 34], [35, 34], [38.6, 30], [42.6, 22]]), SALOON + 2);
+    b.vline(36, y(33), 12, v.high[1]);
+    sitter(b, 30, y(29), CAP_DRIVER, 0x26304f);
+    b.oval(43, y(14), 3, 3, CHROME[3]).oval(43.5, y(14), 2, 2, LAMPLIGHT, GLOW);
+    slab(b, 40, 5, 7, 3, CHROME[2]);
+    b.hline(40, y(8), 7, CHROME[4]);
+  } else if (part === 'middle') {
+    // Where it goes.
+    b.rect(6, y(39), 35, 7, INK);
+    label(b, 24, y(38), v.sign, 0xffc24a, TINY, GLOW);
+    b.hline(9, y(41), 30, v.high[3]).hline(15, y(42), 18, v.high[1]).hline(15, y(43), 18, v.high[3]);
+  } else {
+    slab(b, 1, 14, 2, 4, TAILLIGHT, GLOW);
+    slab(b, 1, 6, 5, 3, CHROME[2]);
   }
-  // The windscreen leans back, with the driver behind it.
-  pane(b, raise(b, [[133, 22], [133, 34], [139, 34], [142.6, 30], [146.6, 22]]), SALOON + 2);
-  b.vline(140, y(33), 12, v.high[1]);
-  sitter(b, 134, y(29), CAP_DRIVER, 0x26304f);
-  // Where it goes.
-  b.rect(84, y(39), 34, 7, INK);
-  label(b, 101, y(38), v.sign, 0xffc24a, TINY, GLOW);
-  b.hline(20, y(41), 100, v.high[3]).hline(34, y(42), 30, v.high[1]).hline(34, y(43), 30, v.high[3]);
-  b.oval(147, y(14), 3, 3, CHROME[3]).oval(147.5, y(14), 2, 2, LAMPLIGHT, GLOW);
-  slab(b, 1, 14, 2, 4, TAILLIGHT, GLOW);
-  slab(b, 1, 6, 5, 3, CHROME[2]);
-  slab(b, 144, 5, 7, 3, CHROME[2]);
-  b.hline(144, y(8), 7, CHROME[4]);
   b.outline(INK);
-  boom(b, 62, 44, 40, 17);
+  if (part === 'middle') boom(b, 26, 44, 22, 18);
   return b;
 };
 
@@ -178,6 +186,8 @@ export const drawRails = (atlas: Atlas): void => {
   atlas.add('cable-car', cable);
   twin(atlas, 'cable-car', cable);
   // One goes our way, the other one comes back.
-  atlas.add('streetcar-cream', streetcar({ low: POPPY, high: BONE, line: MAROON[1], sign: 'WHARF' }));
-  twin(atlas, 'streetcar-green', streetcar({ low: LEAF, high: BONE, line: BRASS[2], sign: 'FERRIES' }));
+  for (const [i, part] of (['nose', 'middle', 'tail'] as const).entries()) {
+    atlas.add(`tram-cream-${i}`, streetcar({ low: POPPY, high: BONE, line: MAROON[1], sign: 'WHARF' }, part));
+    twin(atlas, `tram-green-${i}`, streetcar({ low: LEAF, high: BONE, line: BRASS[2], sign: 'FERRIES' }, part));
+  }
 };

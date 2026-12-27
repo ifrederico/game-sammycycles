@@ -11,8 +11,9 @@ import { DRESSING } from './Neighborhoods.ts';
 import { DOGS, LAMPLIT, type StreetProps } from './StreetProps.ts';
 import type { Track } from './Track.ts';
 
-/** Metres between possible flocks. */
-const STEP = 34;
+/** Metres between possible flocks, and how many of these places have one. More often than every hundred metres or so they are wallpaper. */
+const STEP = 56;
+const CHANCE = 0.5;
 /** Metres from one animal to the next. */
 const SPACE: Readonly<Record<string, number>> = { pigeon: 1.45, squirrel: 3, gull: 2.6, butterfly: 1.4 };
 
@@ -103,13 +104,15 @@ export class Critters {
     let x = k * STEP + rng.range(4, STEP - 4);
     if (x < 26) return null;
     const d = DRESSING[track.legAt(x).stage]!;
-    if (!d.critters.length || !rng.chance(0.62)) return null;
+    if (!d.critters.length || !rng.chance(CHANCE)) return null;
     const taken = (at: number): boolean => {
       for (let i = -5; i <= 5; i++) if (track.ground.isGap(at + i)) return true;
       return track.features.some((f) => f.x0 - 5 < at && f.x1 + 5 > at && f.kind !== 'sign' && f.kind !== 'boundary' && f.kind !== 'metro');
     };
     if (taken(x)) return null;
     const kind = rng.weighted(d.critters, (m) => m[1])[0];
+    // Never the same animals twice in one picture. Two flocks of gulls would fly through each other.
+    for (const d of [-2, -1, 1, 2]) if (this.flocks.get(k + d)?.kind === kind) return null;
     const flying = kind === 'pigeon' || kind === 'gull';
     const n = kind === 'pigeon' ? rng.int(3, 6) : kind === 'butterfly' ? rng.int(2, 3) : kind === 'gull' ? rng.int(1, 3) : kind === 'squirrel' ? rng.int(1, 2) : 1;
     // Everybody a body's width from the next one, and all of them where they do not cover anybody's legs.
@@ -136,8 +139,8 @@ export class Critters {
         flip: rng.chance(0.4),
       });
     }
-    // Gulls share the air: each has a height of its own and a third of the round to itself, so that they never fly on top of each other.
-    if (kind === 'gull') for (const [i, a] of animals.entries()) Object.assign(a, { lift: 6 + i * 19, seed: animals[0]!.seed + i * 209 });
+    // Gulls share the air: each has a height of its own and a third of the round to itself, and the highest leaves the fastest, so that they never fly on top of each other.
+    if (kind === 'gull') for (const [i, a] of animals.entries()) Object.assign(a, { lift: 4 + i * 28, vy: 5 + i * 2.6, delay: 0, seed: animals[0]!.seed + i * 209 });
     animals.sort((a, b) => b.lift - a.lift);
     // Never the same cat or the same dog twice in one picture.
     const looks = kind === 'dog' ? DOGS.length : CATS.length;

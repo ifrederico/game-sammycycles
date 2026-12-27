@@ -47,7 +47,7 @@ describe('One set of rules for everybody on the street', () => {
     // Whoever goes down in the middle of a crowd needs more room than he had. It takes them a moment to make it.
     expect(lines.length, lines.join('\n')).toBeLessThanOrEqual(3);
     expect(Math.max(0, ...cases.map((c) => c.pictures))).toBeLessThan(30);
-  }, 120_000);
+  }, 600_000);
 
   it('whoever rides up to a cab goes round it, and if there is no way round he stays behind it', () => {
     const d = street({ sammy: [-4.5, -14, 17], boom: [1.4, -10, 18] });

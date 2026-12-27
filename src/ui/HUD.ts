@@ -1,11 +1,11 @@
 import { mix } from '../art/Bitmap.ts';
 import { BIG, BIG_OUT, TINY, glyphWidth, textWidth } from '../art/Font.ts';
 import { C } from '../art/Palette.ts';
-import { COMBO_STEPS, GAME } from '../game/GameConfig.ts';
+import { COMBO_STEPS, GAME, HOT } from '../game/GameConfig.ts';
 import type { Session } from '../game/Session.ts';
 import { Coach, noSkills, untold, type Skills, type Told } from '../player/Coach.ts';
 import type { Settings } from '../systems/Storage.ts';
-import { clamp01, damp, lerp } from '../utils/Math.ts';
+import { clamp, clamp01, damp, lerp } from '../utils/Math.ts';
 import { ARRIVALS, LINE_COLORS } from '../world/Neighborhoods.ts';
 import { STAGES } from '../world/Stages.ts';
 import { TIMING, landing, pullIn } from './Motion.ts';
@@ -17,7 +17,15 @@ import { WordStack, skyX, skyY } from './WordStack.ts';
 /** White, amber, red: the colour of a speed says whether it is still a good idea. */
 const heat = (danger: number): number => (danger < 0.5 ? mix(C.paper, C.taxi, danger * 2) : mix(C.taxi, C.red, danger * 2 - 1));
 
-/** Letters of a multiplier that has just been lost, falling apart. */
+/** Metres before the best distance from which on one feels it, and the share of the best at most: nobody is close to 200 m from the start. */
+const CLOSE = 300;
+/** Pips from the highest multiplier of a row to the next helmet, and pixels from one to the next. */
+const PIPS = 10;
+const STEP = 6;
+/** Seconds that nothing is said, because a row has just broken. */
+const SILENCE = 0.5;
+
+/** The number of a row that has just broken, falling apart. */
 interface Wreck {
   text: string;
   rgb: number;
@@ -28,6 +36,10 @@ interface Wreck {
 /** Seconds the name of a neighborhood stays up, and news on a phone held upright. */
 const PLATE = 2.4;
 const GLANCE = 2;
+/** Seconds that the name waits for him to come down. Some flights are longer. */
+const PATIENCE = 2.5;
+/** Whoever has had news in front of him for so long has read it. If a word needs the place any sooner, the news comes back after it. */
+const READ = 1.2;
 /** Seconds of somebody's very first ride without news. */
 const HUSH = 90;
 /** How far over he is on one wheel when the button under the thumb turns red. */
@@ -43,7 +55,8 @@ const COMES = 0.8;
 /** Seconds down that are a dive, and not a finger that tries whether anything happens. */
 const MEANT = 0.2;
 
-const comboColor = (m: number): number => (m >= 3 ? C.taxi : m >= 2 ? C.mint : C.paper);
+/** What turns have doubled is pink, the number and the pips that count down until it is over. */
+const comboColor = (m: number, hot: boolean): number => (hot ? C.pink : m >= 3 ? C.taxi : m >= 2 ? C.mint : C.paper);
 
 /** Points in the interface that follow the ride, filled in by the game. */
 export interface Anchor {
@@ -66,13 +79,18 @@ export class HUD {
   /** The last time the tank was not full. */
   private filling = 0;
   private lastMultiplier = 1;
+  private lastHot = 0;
+  private lastStreak = 0;
   /** How large a high multiplier may be written. */
   private largest = 3;
   /** When the multiplier last went up. */
   private raised = -9;
   private lastStars = 0;
+  /** Seconds since the best distance was passed. */
+  private beyond = 99;
   private readonly wreck: Wreck = { text: '', rgb: 0, scale: 2, t: 99 };
-  private card = { stage: 0, cycle: 0, t: 99 };
+  /** The name of a neighborhood: seconds it has been up, and seconds it has waited before that. */
+  private card = { stage: 0, cycle: 0, t: 99, waits: 0 };
   private readonly stack = new WordStack();
   /** Metres on one wheel as they are shown, and how long they stay up after it. */
   private readonly wheel = { metres: 0, left: 0, pop: 0 };
@@ -109,6 +127,8 @@ export class HUD {
     for (const k in this.lit) this.lit[k] = -9;
     this.pop = this.starPop = this.boostPop = this.helmetPop = 0;
     this.lastMultiplier = 1;
+    this.lastStreak = this.lastHot = 0;
+    this.beyond = 99;
     this.raised = -9;
     this.lastStars = 0;
     this.lastHelmets = GAME.helmets;
@@ -124,11 +144,14 @@ export class HUD {
   }
 
   /**
-   * One word in the sky. More important news, by `weight`, replaces less important news. While a sign or a plate hangs there it is not said at
-   * all.
+   * One word in the sky. More important news, by `weight`, replaces less important news. Praise is only worth something in the moment in which it is earned:
+   * so every plate that hangs there makes room for it. Only the name of a neighborhood, once it is up, and the one line of the very first ride stay.
    */
   shout(text: string, rgb: number = C.paper, big = false, life = 0.95, weight = big ? 2 : 1): void {
-    if (this.signed) return;
+    if (this.line.t < LINE) {
+      if (!this.line.flew) return;
+      this.line.t = LINE;
+    }
     this.stack.shout(text, rgb, big, life, weight);
   }
 
@@ -137,13 +160,8 @@ export class HUD {
     this.stack.reset();
   }
 
-  /** The place in the sky is taken: by the name of a neighborhood, by the one line of the first ride, or by news. */
-  private get signed(): boolean {
-    return this.card.t < PLATE || this.line.t < LINE || (this.note.t > 0 && this.note.t < this.note.end);
-  }
-
   arrive(stage: number, cycle: number): void {
-    this.card = { stage, cycle, t: 0 };
+    this.card = { stage, cycle, t: 0, waits: 0 };
   }
 
   /**
@@ -194,15 +212,21 @@ export class HUD {
     this.starPop = Math.max(0, this.starPop - dt * 7);
     this.boostPop = Math.max(0, this.boostPop - dt * 3);
     this.helmetPop = Math.max(0, this.helmetPop - dt * 1.4);
-    if (multiplier !== this.lastMultiplier) {
-      if (multiplier > this.lastMultiplier) {
-        this.pop = 1;
-        this.raised = ui.time;
-      } else {
-        Object.assign(this.wreck, { text: `×${this.lastMultiplier}`, rgb: comboColor(this.lastMultiplier), scale: this.lastMultiplier >= 5 ? this.largest : 2, t: 0 });
+    const { streak, hot } = s.scoring;
+    if (streak < this.lastStreak && this.lastMultiplier > 1) {
+      // The very number that stood there falls, and what is left of it shows up in its place. A number that stays the same has not lost anything.
+      if (multiplier < this.lastMultiplier) {
+        Object.assign(this.wreck, { text: `×${this.lastMultiplier}`, rgb: comboColor(this.lastMultiplier, this.lastHot > 0), scale: this.lastMultiplier >= 5 ? this.largest : 2, t: 0 });
       }
-      this.lastMultiplier = multiplier;
+      // Praise for a row that is no more would be mockery.
+      this.stack.reset();
     }
+    if (multiplier > this.lastMultiplier) this.pop = 1;
+    // Every turn is worth the same three flashes, also one that only fills up the pips again.
+    if (multiplier > this.lastMultiplier || hot > this.lastHot) this.raised = ui.time;
+    this.lastHot = hot;
+    this.lastMultiplier = multiplier;
+    this.lastStreak = streak;
     if (stats.stars !== this.lastStars) {
       this.lastStars = stats.stars;
       this.starPop = 1;
@@ -219,12 +243,11 @@ export class HUD {
     const v = this.speed * (settings.mph ? 2.23694 : 3.6);
     const kmh = String(Math.round(v));
     const unit = settings.mph ? 'MPH' : 'KM/H';
-    const n = grouped(stats.distance);
-    ui.say(n, left, top, C.paper, 0, 2);
-    ui.say('M', left + textWidth(BIG, n) * 2 + 6, top + 7, C.cream);
+    this.metres(ui, s, left, top, dt);
     ui.say(kmh, left, top + 20, heat(s.danger));
     ui.small(unit, left + textWidth(BIG, kmh) + 4, top + 22, C.cream);
-    ui.small(`${grouped(stats.score)} PTS`, left, top + 33, 0xc9cfe6);
+    // The multiplier is there for these: what a turn doubles is pink in both places.
+    ui.small(`${grouped(stats.score)} PTS`, left, top + 33, hot > 0 ? C.pink : C.paper);
 
     // Stars, boost and helmets. On glass the boost is the rim of its button.
     let rx = right - (touch ? 26 : 0);
@@ -239,18 +262,65 @@ export class HUD {
     let y = top;
     if (ui.portrait) {
       // Under the first row, which five digits fill, between speed and helmets: in the middle, where there is room.
-      rx = (left + right) / 2 - (narrow ? 11 : 0);
+      rx = (left + right) / 2 - (narrow ? 11 : right - left < 200 ? 6 : 0);
       y += narrow ? 23 : 20;
     }
-    this.combo(ui, s, rx, y, dt);
+    this.combo(ui, s, rx, y);
 
+    this.finder(ui, s, at, right);
     this.balance(ui, s, at, dt);
     // The pause of an upright phone may stand there.
     if (dt > 0 || !ui.portrait) this.corner(ui, s, right, ui.h - 9 - b, touch, dt);
     this.teach(ui, s, dt);
-    this.arrival(ui, dt);
-    this.stack.draw(ui, dt);
+    const named = this.arrival(ui, s, dt);
+    this.shatter(ui, rx, y, dt);
+    // When a row breaks there is nothing else to be read for a moment. What there is to say waits.
+    if (this.wreck.t < SILENCE) return;
+    if (named) this.stack.wait(dt);
+    else this.stack.draw(ui, dt);
     this.footnote(ui, dt);
+  }
+
+  /**
+   * The metres. Close to the best distance they turn yellow, and the flag that stands there on the pavement stands beside them as well. When he
+   * passes it, the red flag turns golden, flies up and stays: whatever comes now has never been there.
+   */
+  private metres(ui: Ui, s: Session, x: number, y: number, dt: number): void {
+    const { best } = s.setup;
+    const { distance } = s.scoring.stats;
+    const n = grouped(distance);
+    const passed = best > 50 && distance > best;
+    if (!passed) this.beyond = 0;
+    else this.beyond += dt;
+    const close = best > 50 && distance > best - Math.min(CLOSE, best / 2);
+    ui.say(n, x, y, close && this.beyond < 1.2 ? C.taxi : C.paper, 0, 2);
+    const end = x + textWidth(BIG, n) * 2 + 6;
+    ui.say('M', end, y + 7, C.cream);
+    if (!close) return;
+    const hop = passed && !ui.still ? Math.round(7 * Math.max(0, Math.sin(Math.min(1, this.beyond / 0.4) * Math.PI))) : 0;
+    this.flag(ui, end + 10, y - hop, passed ? C.taxi : C.red);
+  }
+
+  /** His helmet is waiting further on, still out of the picture: at its edge, as high as the road is there, one sees it coming. */
+  private finder(ui: Ui, s: Session, at: Anchor, right: number): void {
+    const { finder, track, bike } = s;
+    const far = finder.x - bike.cx;
+    if (!(far > 0) || at.toX(finder.x) < ui.w - 10) return;
+    // It comes in at the edge, and it goes out there when the one who holds it comes in.
+    const x = right - 13;
+    const y = Math.round(clamp(at.toY(track.ground.y(finder.x)) - 40, ui.portrait ? skyY(ui) + 40 : ui.inset.t + 66, ui.h * (ui.touch ? 0.62 : 0.8)));
+    ui.icon('icon-helmet', x, y);
+    ui.small(`${Math.ceil(far)} M`, right, y + 12, C.cream, 2);
+  }
+
+  /** A pole and a little cloth in the wind. */
+  private flag(ui: Ui, x: number, y: number, rgb: number): void {
+    const wave = ui.still ? 0 : Math.floor(ui.time * 5) % 2;
+    ui.rect(x - 1, y - 1, 4, 16, INK);
+    ui.rect(x + 2, y - 1, 9, 8 + wave, INK);
+    ui.rect(x, y, 2, 14, C.cream);
+    ui.rect(x + 2, y, 4, 6, rgb);
+    ui.rect(x + 6, y + wave, 4, 6 - wave, rgb);
   }
 
   /** He throws it up to its place in the row. Returns the seconds it needs. With calm pictures it is simply there. */
@@ -297,57 +367,63 @@ export class HUD {
   }
 
   /** The row of good landings: it grows, and it breaks. What the next one will be is up to the thumb, and nothing here knows it beforehand. */
-  private combo(ui: Ui, s: Session, x: number, y: number, dt: number): void {
-    const { streak, multiplier } = s.scoring;
-    const w = this.wreck;
-    if (w.t < 0.7) {
-      w.t += dt;
-      let at = x - (textWidth(BIG, w.text) * w.scale) / 2;
-      let i = 0;
-      for (const ch of w.text) {
-        const side = i - (w.text.length - 1) / 2;
-        const drift = ui.still ? 0 : side * 60 * w.t;
-        const fall = ui.still ? 0 : -46 * w.t + 230 * w.t * w.t;
-        if (w.t < 0.45 || Math.floor(w.t * 40) % 2) ui.say(ch, at + drift, y + fall, w.t < 0.06 ? 0xffffff : i % 2 ? C.red : w.rgb, 0, w.scale);
-        at += (glyphWidth(BIG_OUT, ch) + 1) * w.scale;
-        i++;
-      }
-      for (let k = 0; k < 10 && !ui.still; k++) {
-        const vx = ((k * 37) % 20) * 6 - 57;
-        ui.rect(x + vx * w.t, y + 8 - (30 + ((k * 53) % 40)) * w.t + 260 * w.t * w.t, 2, 2, k % 2 ? w.rgb : C.red);
-      }
-    }
-    if (streak <= 0) return;
-    const base = comboColor(multiplier);
+  private combo(ui: Ui, s: Session, x: number, y: number): void {
+    const { streak, multiplier, hot } = s.scoring;
+    // What is left of it shows up when the pieces are gone.
+    if (streak <= 0 || this.wreck.t < SILENCE) return;
+    const base = comboColor(multiplier, hot > 0);
     // Three flashes when it goes up. After that it stands still: whoever has it for a minute wants to look at the road.
     const beat = Math.floor((ui.time - this.raised) * 8);
-    const rgb = multiplier >= 5 && !ui.still && beat > 0 && beat < 7 && beat % 2 ? C.pink : base;
+    const rgb = multiplier >= 5 && !ui.still && beat > 0 && beat < 7 && beat % 2 ? C.paper : base;
     let py = y + 9;
     if (multiplier <= 1) ui.small('COMBO', x, y, C.cream, 1);
-    if (multiplier > 1) {
+    else {
       const rest = multiplier >= 5 ? this.largest : 2;
       const size = ui.still ? rest : landing((1 - this.pop) / 4, rest);
-      const h = 7 * rest;
       ui.say(`×${multiplier}`, x, y - Math.floor((7 * (size - rest)) / 2), this.pop > 0.75 ? 0xffffff : rgb, 1, size);
-      py = y + h + 5;
+      py = y + 7 * rest + 5;
     }
-    // Pips count towards the next step.
-    let need = 0;
-    let have = 0;
-    for (const [count] of COMBO_STEPS) {
-      if (count > streak) need = count;
-      else {
-        need -= count;
-        have = streak - count;
-        break;
-      }
+    // One row of pips under it, never two. After a turn they say for how many landings the number stays doubled: every landing without a turn puts one of them out.
+    if (hot > 0) return this.pips(ui, x, py, HOT, hot, rgb, 0x7c4a72);
+    // Otherwise they count towards the next step. Beyond the last one there is nothing more to be had by landing well, except for somebody who has lost a helmet.
+    const at = COMBO_STEPS.findIndex(([count]) => count <= streak);
+    if (at === 0 && s.helmets === GAME.helmets) return;
+    const goal = at > 0 ? COMBO_STEPS[at - 1]![0] : s.goal;
+    const from = Math.max(COMBO_STEPS[at]![0], at > 0 ? 0 : s.since);
+    const need = Math.min(PIPS, goal - from);
+    this.pips(ui, x, py, need, Math.floor(((streak - from) / (goal - from)) * need), base, 0x53618c);
+    if (at > 0) return;
+    // How long that row has to be this time stands behind them, for it is longer every time, and what it brings.
+    const end = Math.round(x - (need * STEP - 1) / 2) + need * STEP + 3;
+    ui.small(String(goal), end, py, C.cream);
+    ui.icon('icon-mend', end + String(goal).length * 4 + 3, py - 2);
+  }
+
+  /** `have` of `n` pips are lit. */
+  private pips(ui: Ui, x: number, y: number, n: number, have: number, rgb: number, dark: number): void {
+    const left = Math.round(x - (n * STEP - 1) / 2);
+    ui.rect(left - 1, y - 1, n * STEP + 1, 6, INK);
+    for (let i = 0; i < n; i++) ui.rect(left + i * STEP, y, STEP - 1, 4, i < have ? rgb : dark);
+  }
+
+  /** The number of a row that has just broken falls apart where it stood, in front of whatever hangs there. */
+  private shatter(ui: Ui, x: number, y: number, dt: number): void {
+    const w = this.wreck;
+    if (w.t >= 0.7) return;
+    w.t += dt;
+    let at = x - (textWidth(BIG, w.text) * w.scale) / 2;
+    let i = 0;
+    for (const ch of w.text) {
+      const side = i - (w.text.length - 1) / 2;
+      const drift = ui.still ? 0 : side * 34 * w.t;
+      const fall = ui.still ? 0 : -46 * w.t + 230 * w.t * w.t;
+      if (w.t < 0.45 || Math.floor(w.t * 40) % 2) ui.say(ch, at + drift, y + fall, w.t < 0.06 ? 0xffffff : w.rgb, 0, w.scale);
+      at += (glyphWidth(BIG_OUT, ch) + 1) * w.scale;
+      i++;
     }
-    if (need <= 0) return;
-    const step = 6;
-    const left = Math.round(x - (need * step - 1) / 2);
-    ui.rect(left - 1, py - 1, need * step + 1, 6, INK);
-    for (let i = 0; i < need; i++) {
-      ui.rect(left + i * step, py, step - 1, 4, i < have ? rgb : 0x53618c);
+    for (let k = 0; k < 10 && !ui.still; k++) {
+      const vx = ((k * 37) % 20) * 6 - 57;
+      ui.rect(x + vx * w.t, y + 8 - (30 + ((k * 53) % 40)) * w.t + 260 * w.t * w.t, 2, 2, k % 2 ? w.rgb : C.red);
     }
   }
 
@@ -420,14 +496,19 @@ export class HUD {
     if (lap) ui.fine(lap, at + 5, y + 1, C.paper);
   }
 
-  /** Station-tile name plate when a neighbourhood begins. */
-  private arrival(ui: Ui, dt: number): void {
+  /**
+   * Station-tile name plate when a neighbourhood begins. It hangs where the words hang, and it comes once: when he is down, and when all is said about how he came down.
+   * True as long as it is there.
+   */
+  private arrival(ui: Ui, s: Session, dt: number): boolean {
     const c = this.card;
     const lying = ui.touch && !ui.portrait;
-    // It hangs where the words hang, and lets the last one finish.
-    if (c.t === 0 && this.stack.up && !lying) return;
+    if (c.t === 0 && !lying) {
+      c.waits += dt;
+      if (this.stack.up || this.wreck.t < SILENCE || (s.bike.mode === 'air' && c.waits < PATIENCE)) return false;
+    }
     c.t += dt;
-    if (c.t > PLATE || lying) return;
+    if (c.t > PLATE || lying) return false;
     const { name } = STAGES[c.stage]!;
     const rgb = ui.mono ? INK : LINE_COLORS[c.stage]!;
     // A phone is looked at from near by.
@@ -462,6 +543,7 @@ export class HUD {
         ui.fine(sub, mid, y + h + 4, C.cream, 1);
       }
     }
+    return true;
   }
 
   private footnote(ui: Ui, dt: number): void {
@@ -472,7 +554,7 @@ export class HUD {
     const { portrait, touch } = ui;
     const taken = this.stack.up || this.card.t < PLATE || this.line.t < LINE || (!portrait && this.keys < KEYS);
     // News that nobody can have read yet comes back later.
-    if (taken && n.t < n.end) n.t = n.t < 1.2 ? 0 : n.end;
+    if (taken && n.t < n.end) n.t = n.t < READ ? 0 : n.end;
     if (taken && n.t === 0) return;
     n.t += dt;
     if (n.t >= n.end) {
@@ -526,9 +608,9 @@ export class HUD {
   }
 
   /**
-   * All that is ever explained, each thing once in the life of a player: the one button in one line at the very start of the first ride, before
-   * anything is at stake, and later each of the others with a quiet ring around it. A keyboard has no buttons to lay a ring around: there the
-   * keys are shown at the edge, all of them at once.
+   * All that is ever explained: the one button in one line at the very start of the first ride, before anything is at stake, and later each of
+   * the others with a quiet ring around it, once a ride until he has used it. A keyboard has no buttons to lay a ring around: there the keys are
+   * shown at the edge, all of them at once.
    */
   private teach(ui: Ui, s: Session, dt: number): void {
     const { told, line, coach } = this;
@@ -542,8 +624,7 @@ export class HUD {
     if (line.t < LINE && dt > 0) this.sentence(ui, s, dt);
     if (dt > 0 && s.phase === 'riding') coach.watch(s.bike, s.track, dt, told, this.skills);
     if (!ui.touch && coach.knob) {
-      coach.reset();
-      told.boost = told.back = told.forward = true;
+      coach.rest();
       this.keys = 0;
     }
     if (this.keys < KEYS) this.showKeys(ui, dt);

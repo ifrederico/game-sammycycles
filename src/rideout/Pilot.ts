@@ -2,6 +2,7 @@ import { clamp } from '../utils/Math.ts';
 import { noise01 } from '../utils/Random.ts';
 import { over } from './Course.ts';
 import { SWINGS, idle, type Hands, type RideOut } from './RideOut.ts';
+import { RACE } from './Rivals.ts';
 import { ARMS } from './Weapons.ts';
 
 /** How good somebody is with his thumb. */
@@ -12,20 +13,35 @@ export interface Skill {
   readonly misses: number;
   /** Metres per second the thumb slides. */
   readonly slides: number;
-  /** Share of the chances to hit somebody that he takes. */
+  /** Share of the chances to hit somebody that he takes: one decision for whoever comes into his reach, and another one when that one lifts a hand. */
   readonly swings: number;
   /** Seconds between two rides on the back wheel. */
   readonly rests: number;
   /** Looks for ramps and weapons. */
   readonly tricks: boolean;
+  /**
+   * One thing he does differently, to find out what that is worth. `hammers`: taps all the time, whoever is there. `answers`: strikes nobody but whoever has lifted a hand.
+   * `frees`: strikes whoever comes, and never looks at hands. `saves`: keeps three full bars for the race.
+   */
+  readonly habit?: 'hammers' | 'answers' | 'frees' | 'saves';
 }
 
 export const PERFECT: Skill = { reacts: 0.05, misses: 0.03, slides: 14, swings: 1, rests: 1.2, tricks: true };
-export const GOOD: Skill = { reacts: 0.2, misses: 0.18, slides: 9, swings: 0.8, rests: 3.5, tricks: true };
+export const GOOD: Skill = { reacts: 0.2, misses: 0.18, slides: 9, swings: 0.85, rests: 3.5, tricks: true };
+export const REGULAR: Skill = { reacts: 0.27, misses: 0.28, slides: 7.5, swings: 0.65, rests: 6, tricks: true };
 export const CASUAL: Skill = { reacts: 0.34, misses: 0.4, slides: 6, swings: 0.5, rests: 11, tricks: false };
+/** Has only just found out how it goes: steers and taps, and now and then a back wheel. */
+export const NEWCOMER: Skill = { reacts: 0.42, misses: 0.5, slides: 5.5, swings: 0.35, rests: 16, tricks: false };
 /** Steers, and does nothing else. */
 export const BEGINNER: Skill = { reacts: 0.45, misses: 0.6, slides: 5, swings: 0, rests: Infinity, tricks: false };
 
+/** Seconds after which somebody who is still there is worth another thought, by how much a tap is later now than another time, and seconds between two of them. */
+const THINKS_AGAIN = 1.3;
+const LATER = 0.2;
+/** Seconds the thumb is down for a tap. */
+const DOWN = 0.07;
+const BETWEEN = 0.35;
+const HAMMERS = 0.36;
 /** Metres ahead at which he looks for somebody to throw at, metres to the side at which he takes him for lined up, and what a place right behind him is worth. */
 const THROWS = { from: 2.5, to: 15, off: 0.4 } as const;
 const BEHIND_HIM = 6;
@@ -45,6 +61,11 @@ export class RidePilot {
   private wheel = false;
   private held = 0;
   private rests = 0;
+  /** When he last thought about each of the others, whose hand he has seen go up, when he is going to tap, and when he did. */
+  private readonly thought = new Map<object, number>();
+  private readonly up = new Set<object>();
+  private taps = Infinity;
+  private tapped = 0;
 
   constructor(skill: Skill = PERFECT, seed = 1) {
     this.skill = skill;
@@ -69,6 +90,8 @@ export class RidePilot {
       hands.swing ||= p.swing;
       hands.boost ||= p.boost;
     }
+    if (this.strikes(ride)) hands.swing = true;
+    hands.since = hands.swing ? DOWN : 0;
     this.held = this.wheel ? this.held + dt : 0;
     hands.wheel = this.wheel;
     // The thumb knows how far it has to go, and goes there.
@@ -100,16 +123,45 @@ export class RidePilot {
     this.goes = best;
     // Whoever is still busy with the last blow needs no other one.
     const beside = ride.rivals.some((b) => !b.down && !b.reels && b.safe <= 0 && b.act !== 'eat' && Math.abs(b.z - sammy.z) < 1 && Math.abs(b.x - sammy.x) < ride.reachOf(sammy));
-    // Behind the line a tap only means that somebody has seen enough of it.
-    const swing = beside && !throws && !ride.home && this.roll() < skill.swings * 0.6;
     const linedUp = foe !== null && Math.abs(foe.x - sammy.x) < THROWS.off;
     const clear = this.clear(ride, 2.4);
     // Up while there is nothing to do, and down well before he goes over.
     const wants = !beside && clear && ride.fuel < 0.98 && ride.t > this.rests && skill.rests < 99;
     const wheel = this.wheel ? this.held < 2.25 - skill.reacts && !beside && this.clear(ride, 0.7) : wants;
     if (this.wheel && !wheel) this.rests = ride.t + skill.rests * (0.6 + 0.8 * this.roll());
-    const boost = skill.swings > 0 && !sammy.boosting && !wheel && clear && ride.fuel > (skill.tricks ? 0.34 : 0.6) && this.roll() < 0.4;
-    this.plans.push({ at: ride.t + skill.reacts, x: best + (this.roll() * 2 - 1) * skill.misses, wheel, swing: swing || (linedUp && !ride.home && this.roll() < 0.5), boost });
+    const saves = skill.habit === 'saves' && (sammy.z < RACE - 330 ? ride.fuel < 0.99 : sammy.z < RACE - 10);
+    const boost = skill.swings > 0 && !saves && !sammy.boosting && !wheel && clear && ride.fuel > (skill.tricks || skill.habit === 'saves' ? 0.33 : 0.6) && this.roll() < 0.4;
+    this.plans.push({ at: ride.t + skill.reacts, x: best + (this.roll() * 2 - 1) * skill.misses, wheel, swing: linedUp && !ride.home && this.roll() < 0.5, boost });
+  }
+
+  /** Whether he taps now. Whoever comes into his reach is worth one decision, and one more when he lifts a hand: nobody makes up his mind eleven times a second. */
+  private strikes(ride: RideOut): boolean {
+    const { skill, thought, up } = this;
+    const { t, sammy } = ride;
+    // Behind the line a tap only means that somebody has seen enough of it.
+    if (ride.phase !== 'ride' || (sammy.weapon && ARMS[sammy.weapon].thrown && skill.habit !== 'hammers')) return false;
+    if (skill.habit === 'hammers') {
+      if (t - this.tapped < HAMMERS) return false;
+      this.tapped = t;
+      return true;
+    }
+    for (const b of ride.rivals) {
+      if (!b.winding) up.delete(b);
+      if (b.reels || !ride.reaches(b)) {
+        thought.delete(b);
+        continue;
+      }
+      const lifts = b.winding && !up.has(b);
+      if (lifts) up.add(b);
+      const comes = t > (thought.get(b) ?? -Infinity) + THINKS_AGAIN;
+      if (comes) thought.set(b, t);
+      if ((lifts && skill.habit !== 'frees') || (comes && skill.habit !== 'answers')) if (this.roll() < skill.swings) this.taps = Math.min(this.taps, t + skill.reacts + LATER * this.roll());
+    }
+    if (t < this.taps) return false;
+    this.taps = Infinity;
+    if (t - this.tapped < BETWEEN) return false;
+    this.tapped = t;
+    return true;
   }
 
   /** Whoever is easiest to get behind. */

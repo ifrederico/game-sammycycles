@@ -1,10 +1,10 @@
 import { PHYSICS_DT } from '../src/physics/PhysicsConfig.ts';
 import type { Happening, WeaponId } from '../src/rideout/Contract.ts';
-import { BEGINNER, CASUAL, GOOD, PERFECT, RidePilot, type Skill } from '../src/rideout/Pilot.ts';
+import { BEGINNER, CASUAL, GOOD, NEWCOMER, PERFECT, REGULAR, RidePilot, type Skill } from '../src/rideout/Pilot.ts';
 import { RideOut, WAITS, idle, type Hands } from '../src/rideout/RideOut.ts';
 
 /** Thumbs of all kinds, for the tests and for `tools/rideout.ts`. The last one does not touch the glass at all. */
-export const SKILLS: Readonly<Record<string, Skill | null>> = { perfect: PERFECT, good: GOOD, casual: CASUAL, beginner: BEGINNER, nothing: null };
+export const SKILLS: Readonly<Record<string, Skill | null>> = { perfect: PERFECT, good: GOOD, regular: REGULAR, casual: CASUAL, newcomer: NEWCOMER, beginner: BEGINNER, nothing: null };
 
 /** What somebody watching would call an event. */
 const EVENTS = new Set<Happening['kind']>(['hit', 'fall', 'pick', 'catch', 'bump', 'close', 'jump', 'block', 'place', 'steal', 'broke', 'splash', 'crumbs']);

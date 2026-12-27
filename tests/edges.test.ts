@@ -75,6 +75,24 @@ describe('what marks the edge of a hole', () => {
     expect(seen).toBeGreaterThan(20);
   });
 
+  it('is as wide in the picture as it is in the ride', () => {
+    const ground = new CourseArt(atlas);
+    const { r, street } = easel();
+    let seen = 0;
+    for (const seed of [3, 7]) {
+      seen += holes(seed, (f, track) => {
+        if (f.data !== 0) return;
+        street.ix = Math.round(f.x0 * PPM) - 120;
+        street.iy = Math.round(track.ground.y(f.x0 - 1) * PPM) + 150;
+        ground.writeHeights(r, track);
+        let wide = 0;
+        for (let x = 0; x < VIEW; x++) if (Math.floor(r.heightData[x * 4 + 1]! + 0.5) === 10 && Math.abs(r.heightData[x * 4 + 2]! - (f.x1 - f.x0) * PPM) < 0.01) wide++;
+        expect(Math.abs(wide - (f.x1 - f.x0) * PPM), `the hole at ${f.x0.toFixed(0)} m`).toBeLessThanOrEqual(1);
+      });
+    }
+    expect(seen).toBeGreaterThan(8);
+  });
+
   it('is a row of posts on both sides, and the last thing before it is the board that says over it', () => {
     const { r, street, stood } = easel();
     const seen = holes(3, (f, track) => {

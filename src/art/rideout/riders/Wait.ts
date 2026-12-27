@@ -69,10 +69,11 @@ export const WAIT: Readonly<Record<Exclude<RiderId, 'sammy'>, Wait>> = {
   turbo: { foot: 0, does: [(p) => { p.lean = 0.95; p.roll = 0.05; p.yaw = 0.16; p.steer = 0.5; p.crank = 0.25 * TAU; }, (p) => { p.lean = 0.95; p.roll = -0.05; p.yaw = 0.16; p.steer = 0.62; p.hipX = 1.5; p.crank = 0.25 * TAU; p.side = 0.05; }], beat: [0.5, 1, 1.2] },
 };
 
-/** Which drawing shows him at `t`, in seconds from green and negative before it. `hand`: the one with something in it, or 0. */
-export const waitOf = (who: RiderId, t: number, hand: -1 | 0 | 1): number => {
+/** Which drawing shows him at `t`, in seconds from green and negative before it. `hand`: the one with something in it, or 0. `nods`: whether it is his turn or not. */
+export const waitOf = (who: RiderId, t: number, hand: -1 | 0 | 1, nods = false): number => {
   if (who === 'sammy') return 0;
   const { beat, busy } = WAIT[who];
+  if (nods) return busy === hand ? 0 : 1;
   // Counted back from green: when the light changes everybody has his hands on the bars and looks ahead.
   const [ready, second, first] = beat;
   const left = -t - ready;

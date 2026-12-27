@@ -11,8 +11,6 @@ const LONGEST = 6;
 /** Dangerously fast it creeps up on so many, between these m/s. */
 const TORN = 20;
 const TEARS = [36, 54] as const;
-/** The houses are there to be looked at. Up to 125 km/h every sign can be read, and from there on they catch up with the road by and by, over these m/s. */
-const HOUSES = [33, 58] as const;
 /** Seconds in which most of a sudden change shows. It fades faster than it builds. */
 const BUILD = 0.06;
 const FADE = 0.04;
@@ -35,20 +33,20 @@ export interface Smear {
 
 /**
  * Works out how far each layer slides across the picture while the shutter is open. The camera follows Sammy,
- * so he stays sharp and the street behind him turns into streaks, as when a photographer pans with a racer.
+ * so he stays sharp and the road under him turns into streaks, as when a photographer pans with a racer.
+ * Whatever stands beside the road is there to be looked at. Houses, people, trams and lamps are all as sharp as he is, at any
+ * speed: a soft house behind a sharp lamp looks like a mistake, and a sign that cannot be read like a bad picture.
  */
 export class MotionBlur {
   /** Not with reduced effects. */
   on = true;
-  /** Weaker machines look at every second pixel only, and leave the pavement alone. */
+  /** Weaker machines look at every second pixel only. */
   coarse = false;
   private x = 0;
   private y = 0;
   private baseY = 0;
   /** Length on the road in art pixels, eased: a landing changes the speed of the camera from one frame to the next. */
   private long = 0;
-  /** How much of it the houses get, 0..1, eased as well. */
-  private houses = 0;
 
   /**
    * `pace` is how fast time passes: a blow in New York stops it for a moment, and that picture
@@ -61,24 +59,19 @@ export class MotionBlur {
     const longest = LONGEST + (TORN - LONGEST) * smoothstep(...TEARS, speed / PPM);
     const want = pace * longest * (1 - Math.exp(-raw / longest));
     this.long = this.on && pace > 0 && speed > 0 ? want + (this.long - want) * Math.exp(-dt / (want > this.long ? BUILD : FADE)) : 0;
-    // Only by how fast they go past: when a landing shakes the picture up and down, they stay sharp.
-    const share = smoothstep(...HOUSES, Math.abs(pan.vx) / PPM);
-    this.houses = pace > 0 ? share + (this.houses - share) * Math.exp(-dt / (share > this.houses ? BUILD : FADE)) : 0;
     const k = speed > 0 ? this.long / speed : 0;
     this.x = pan.vx * k;
     this.y = pan.vy * k;
     this.baseY = pan.baseVy * k;
   }
 
-  /** False when a layer moves too little for a smear to show. */
-  smear(parallax: number, share: number, out: Smear, road = false): boolean {
-    // The skyline hardly moves. A pass of its own for one pixel would be wasted.
-    if (parallax < 0.2) return false;
-    const k = road || parallax > 1 ? share : share * this.houses;
-    const x = this.x * parallax * k;
-    const y = (parallax === 1 ? this.y : (this.y - this.baseY) * parallax) * k;
+  /** Only the road, and what passes closer to the lens than Sammy does. False as well when that moves too little for a smear to show. */
+  smear(parallax: number, out: Smear, road = false): boolean {
+    if (!road && parallax <= 1) return false;
+    const x = this.x * parallax;
+    const y = parallax === 1 ? this.y : (this.y - this.baseY) * parallax;
     const long = Math.max(Math.abs(x), Math.abs(y));
-    if (long <= 1 || (this.coarse && share < 1)) return false;
+    if (long <= 1) return false;
     // Along the road nobody sees that only every second pixel went into a long smear, and there each one costs three times as much.
     const stride = (this.coarse && long > 4) || (road && long > LONGEST) ? 2 : 1;
     out.stepX = (x / long) * stride;

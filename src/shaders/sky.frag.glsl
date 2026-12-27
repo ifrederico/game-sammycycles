@@ -11,6 +11,7 @@ uniform float uTime;
 uniform float uFlash;
 uniform float uDrift;
 uniform float uOnlyGlow; // 1 = sun and moon alone, for the halo
+uniform float uSets;     // row below which the sun has set: what one does not see of it does not glow
 out vec4 outColor;
 
 vec3 ramp(float t) {
@@ -61,7 +62,7 @@ void main() {
     }
   }
   if (uOnlyGlow > 0.5) {
-    c = uSunColor * uSun.w * step(distance(q, uSun.xy), uSun.z) + vec3(0.10, 0.12, 0.16) * uMoon.w * step(distance(q, uMoon.xy), uMoon.z);
+    c = uSunColor * uSun.w * step(distance(q, uSun.xy), uSun.z) * step(q.y, uSets) + vec3(0.10, 0.12, 0.16) * uMoon.w * step(distance(q, uMoon.xy), uMoon.z);
     outColor = vec4(c, 0.0); // open sky
     return;
   }

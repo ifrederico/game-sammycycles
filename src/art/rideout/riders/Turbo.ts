@@ -5,7 +5,7 @@ import { ears, faceOn, noggin, type Mood } from './Globe.ts';
 import { ADULT, CITY_BIKE, DARK, DUSK, RX, RY, WHITE, cloth, faceTone, headX, headY, wear } from './Heads.ts';
 import { MUSTARD } from './Load.ts';
 import type { Pose, Rig } from './Rig.ts';
-import { OTHER, feet, grasps, rears, slides, thrown, type Thrown } from './Thrown.ts';
+import { feet, grasps, rears, slides, thrown, type Thrown } from './Thrown.ts';
 import { WAIT } from './Wait.ts';
 
 /** The messenger everybody wants to catch: the best rider in town, a dancer on two wheels, and somebody one would like to be. */
@@ -385,7 +385,6 @@ export const turbo: Cast = {
     if (pose !== 'wheel') grasps(r, p, pose, n);
     if (pose === 'hitL' || pose === 'hitR') thrown(r, pose === 'hitL' ? -1 : 1, HIT[n]!);
   },
-  holds: (pose, n) => (pose === 'hitR' ? OTHER[n]! : null),
   head: (r, p) => {
     // They swing with every stroke of the pedals, a little late.
     const wind: Wind = { x: -p.side * 1.6 - Math.cos(p.crank - 1) * 0.3 * (p.pitch > 0.2 ? 0 : 1), y: 0.12, wide: -0.1, beat: p.crank };

@@ -132,6 +132,39 @@ describe('A press', () => {
   });
 });
 
+describe('A thumb that goes on tapping when the ride is over', () => {
+  const page = { ...el, clientWidth: 400, clientHeight: 800 };
+  /** Taps of [ms, x, y, held for so long]. The board comes up at 0. Says of each tap on the board whether it still belongs to the ride. */
+  const taps = (...all: [at: number, x: number, y: number, held?: number][]): boolean[] => {
+    heard.clear();
+    const input = new Input(page as unknown as HTMLElement, { press: () => {}, tap: () => {}, hover: () => {}, wake: () => {}, scroll: () => {}, away: () => {}, grab: () => false, drag: () => {}, flick: () => {} } as never);
+    const out: boolean[] = [];
+    for (const [at, x, y, held = 80] of all) {
+      input.menus = at >= 0;
+      const send = (type: string, timeStamp: number): void => heard.get(type)!({ type, pointerId: 1, pointerType: 'touch', button: 0, buttons: 0, clientX: x, clientY: y, timeStamp, preventDefault: () => {} });
+      send('pointerdown', at);
+      if (at >= 0) out.push(input.pumping);
+      input.menus = at + held >= 0;
+      send('pointerup', at + held);
+    }
+    return out;
+  };
+
+  it('is known by its rhythm and its place', () => {
+    expect(taps([-900, 70, 50], [-450, 71, 50], [50, 70, 51], [500, 70, 50])).toEqual([true, true]);
+    // Held down while the board came, and pressed again at once.
+    expect(taps([-1500, 70, 50, 1700], [500, 70, 50])).toEqual([true]);
+  });
+
+  it('is no longer the same once it has rested, or goes somewhere else', () => {
+    // He has stopped, has read MENU, and taps it.
+    expect(taps([-900, 70, 50], [700, 70, 50], [900, 70, 50])).toEqual([false, false]);
+    // From the button at the edge up to MENU, however quick.
+    expect(taps([-300, 90, 90], [100, 80, 50])).toEqual([false]);
+    expect(taps([200, 80, 50])).toEqual([false]);
+  });
+});
+
 describe('A wheel button', () => {
   it('is never the big press as well, however the thumb came to lie there', () => {
     const input = hands();

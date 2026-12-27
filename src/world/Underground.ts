@@ -3,7 +3,7 @@ import { ROOMS, WHEEL_TURNS } from '../art/UnderArt.ts';
 import { PPM } from '../game/GameConfig.ts';
 import type { Layer, Renderer } from '../rendering/Renderer.ts';
 import { clamp } from '../utils/Math.ts';
-import { hash2 } from '../utils/Random.ts';
+import { Rng, hash2 } from '../utils/Random.ts';
 import { SHEAVE_TURNS } from '../art/bay/border/Rails.ts';
 import { cabled } from './Border.ts';
 import { BAY_BRIDGE, CHINATOWN, OCEAN_BEACH, PARK_STAGE, RUSSIAN_HILL, STAGES, TWIN_PEAKS, WHARF } from './Stages.ts';
@@ -17,57 +17,72 @@ const COVER = 40;
 /** Earth between two floors. */
 const BETWEEN = 13;
 const WILD: ReadonlySet<number> = new Set([PARK_STAGE, TWIN_PEAKS]);
-/** World pixels from one painters' cradle under a bridge to the next, on average: four on a whole bridge. */
-const CRADLES = 2600;
+/** World pixels from one painters' cradle under a bridge to the next, on average: one or two on a whole bridge. */
+const CRADLES = 9000;
 /** Metres of cut stone where the road breaks off, and where it meets a bridge. Nobody digs through that. */
 const QUAY = 4.2;
 const EARTH = 0x10172c;
 /** How much light the rooms keep when it gets dark up there. */
 const lit = (stage: number): number => (stage === CHINATOWN ? 0.4 : stage === WHARF ? 0.32 : 0.26);
 
-/** So many plots at least until the same neighbours come again there: 240 metres for cellars, 290 for what lies deep. Odd, so that finds take turns too. */
-const CELLARS_AGAIN = 19;
-const DEEP_AGAIN = 23;
+/**
+ * So many plots until a neighborhood has shown everything it has, once. Sammy passes 120 of them in a minute, and a good rider 170: nothing comes by a third time in that.
+ * Most plots are nothing but earth, so that a room is something one finds.
+ */
+const ROUND = 104;
+/** Every round is dealt anew. It comes in so many hands that keep their turn: what was in the last one is never in the first one of the next. */
+const HANDS = 3;
+/** What is dealt: rooms under the street, what lies below them, and small things. */
+export const [ROOM, DEEPER, FIND] = [1, 2, 3];
 
-/** Who has the cellars of each neighborhood. Bridges have none. Nobody has two. */
-const CELLARS: readonly (readonly string[])[] = [
+/** Who has the cellars of each neighborhood. Bridges have none. */
+export const CELLARS: readonly (readonly string[])[] = [
   ['bakery', 'library', 'garage', 'aquarium', 'pottery', 'trains', 'chocolate', 'piano', 'records', 'gallery', 'darkroom', 'clocks', 'denim', 'painter', 'jazz', 'brewery', 'wine', 'tavern', 'posters', 'laundry'],
   [],
-  ['surf', 'crabs', 'painter', 'darkroom', 'grotto', 'pottery', 'aquarium', 'tavern', 'garage', 'denim', 'library', 'laundry'],
-  ['gophers', 'badger', 'owls', 'coyotes', 'colony', 'picnic', 'foxes'],
+  ['surf', 'crabs', 'painter', 'darkroom', 'grotto', 'pottery', 'aquarium', 'tavern', 'garage', 'denim', 'library', 'laundry', 'records', 'chocolate', 'band', 'clocks'],
+  ['gophers', 'badger', 'owls', 'coyotes', 'colony', 'picnic', 'foxes', 'snails', 'rabbits', 'cinema', 'raccoon', 'squirrel'],
   ['lightshow', 'posters', 'pottery', 'records', 'denim', 'laundry', 'band', 'garage', 'piano', 'darkroom', 'bakery', 'clocks', 'wine', 'chocolate', 'aquarium'],
-  ['coyotes', 'owls', 'gophers', 'colony', 'badger', 'foxes', 'picnic'],
-  ['pinata', 'records', 'bakery', 'denim', 'lucha', 'garage', 'band', 'chocolate', 'laundry', 'painter', 'pottery', 'trains', 'tavern', 'darkroom'],
-  ['fortune', 'noodles', 'jazz', 'dragon', 'pottery', 'mahjong', 'laundry', 'bakery', 'darkroom', 'tavern', 'records', 'wine'],
+  ['coyotes', 'owls', 'gophers', 'colony', 'badger', 'foxes', 'picnic', 'bats', 'snails', 'rabbits', 'cinema', 'raccoon'],
+  ['pinata', 'records', 'bakery', 'denim', 'lucha', 'garage', 'band', 'chocolate', 'laundry', 'painter', 'pottery', 'trains', 'tavern', 'darkroom', 'jazz', 'posters'],
+  ['fortune', 'noodles', 'jazz', 'dragon', 'pottery', 'mahjong', 'laundry', 'bakery', 'darkroom', 'tavern', 'records', 'wine', 'aquarium', 'painter', 'clocks', 'library'],
   [],
-  ['tavern', 'submarine', 'bakery', 'hold', 'chocolate', 'grotto', 'clocks', 'brewery', 'crabs', 'library', 'wine'],
+  ['tavern', 'submarine', 'bakery', 'hold', 'chocolate', 'grotto', 'clocks', 'brewery', 'crabs', 'library', 'wine', 'laundry', 'jazz', 'aquarium', 'trains'],
 ];
 /** What lies below them, where a hill is high enough to show it. Under this town lie the ships that brought its first people. */
-const DEEP: readonly (readonly string[])[] = [
+export const DEEP: readonly (readonly string[])[] = [
   ['gold', 'tram', 'hull', 'mammoth', 'bottle'], [], ['baths', 'whale', 'hull', 'tram', 'bottle'],
-  ['mammoth', 'miners', 'gold'], ['tram', 'mammoth', 'bottle', 'hold', 'gold'],
-  ['miners', 'mammoth', 'gold'], ['tram', 'gold', 'hull', 'bottle', 'mammoth'], ['ship', 'bottle', 'hold', 'gold', 'tram'], [],
+  ['mammoth', 'miners', 'gold', 'whale'], ['tram', 'mammoth', 'bottle', 'hold', 'gold'],
+  ['miners', 'mammoth', 'gold', 'whale'], ['tram', 'gold', 'hull', 'bottle', 'mammoth'], ['ship', 'bottle', 'hold', 'gold', 'tram'], [],
   ['hull', 'bottle', 'ship', 'tram', 'whale'],
 ];
 /** Things that lie in the earth as they are, without walls around them. */
 const BURIED: ReadonlySet<string> = new Set(['ship', 'hull', 'bottle', 'gold', 'mammoth', 'whale']);
-/** Rooms that no water main leads to: some have enough of it. */
-const DRY: ReadonlySet<string> = new Set(['submarine', 'grotto', 'hold', 'crabs']);
+/** The room that a water main leads to. The others have water, too, but a pipe above every room is a pattern. */
+const WET = 'laundry';
 
-/** Small things in the ground where a cellar was never dug. */
-const TOWN = ['find-safe', 'find-nugget', 'find-bottle', 'find-chest', 'find-cat', 'find-boot', 'find-mole', 'find-anchor'] as const;
+/** Small things in the ground where a cellar was never dug, and a piece of what the city needs to run. */
+const MAINS: ReadonlySet<string> = new Set(['pipe-h', 'cable-bundle']);
+const TOWN = ['find-safe', 'find-nugget', 'find-bottle', 'find-chest', 'find-cat', 'find-boot', 'find-mole', 'find-anchor', 'pipe-h', 'cable-bundle'] as const;
 const WILDS = ['find-fossil', 'find-mole', 'find-boot', 'find-bone', 'find-nugget', 'find-bottle', 'find-skull'] as const;
-const SHORE = ['find-shells', 'find-starfish', 'find-anchor', 'find-bottle', 'find-boot', 'find-chest', 'find-fossil'] as const;
-const finds = (stage: number): readonly string[] => (WILD.has(stage) ? WILDS : stage === OCEAN_BEACH || stage === WHARF ? SHORE : TOWN);
+const SHORE = ['find-shells', 'find-starfish', 'find-anchor', 'find-bottle', 'find-boot', 'find-chest', 'find-fossil', 'pipe-h', 'cable-bundle'] as const;
+export const finds = (stage: number): readonly string[] => (WILD.has(stage) ? WILDS : stage === OCEAN_BEACH || stage === WHARF ? SHORE : TOWN);
 
 const wrap = (n: number, by: number): number => ((n % by) + by) % by;
 
-/** What stands on a plot: the rooms are spread unevenly over a round, with empty plots between them. */
-const tenant = (list: readonly string[], plot: number, again = CELLARS_AGAIN): string | null => {
-  const round = Math.max(again, Math.ceil(list.length * 1.9) | 1);
-  const at = wrap(plot, round);
-  for (let j = 0; j < list.length; j++) if (Math.floor((j * round) / list.length) === at) return list[j]!;
-  return null;
+/** The list as it comes in one round. */
+const deal = (list: readonly string[], round: number, seed: number): readonly string[] => {
+  const shuffled = (cards: readonly string[], rng: Rng): string[] => {
+    const out = [...cards];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = rng.int(0, i);
+      [out[i], out[j]] = [out[j]!, out[i]!];
+    }
+    return out;
+  };
+  // Who sits in which hand is the same for the whole ride, the order within a hand never.
+  const all = shuffled(list, new Rng(hash2(seed, 0x6a09)));
+  const rng = new Rng(hash2(seed, round));
+  return Array.from({ length: HANDS }, (_, h) => shuffled(all.slice(Math.round((h * all.length) / HANDS), Math.round(((h + 1) * all.length) / HANDS)), rng)).flat();
 };
 
 /** Where a cable runs under the tracks: the channel, below the edge of the road, in pieces of one metre. */
@@ -88,6 +103,8 @@ export class Underground {
   private readonly rooms = new Map<string, readonly [Sprite, Sprite]>();
   private readonly wheels: readonly Sprite[];
   private readonly pulleys: readonly Sprite[];
+  /** Rounds that were dealt already. */
+  private readonly rounds = new Map<number, readonly string[]>();
   /** Holes that the cable goes round, filled anew for every picture. */
   private readonly holes: number[] = [];
   /** Column and row of the picture where the cable ends, one after the other. */
@@ -109,6 +126,21 @@ export class Underground {
     this.seed = seed;
     this.winding = NaN;
     this.crests.clear();
+    this.rounds.clear();
+  }
+
+  /** What lies on a plot, or null: each thing has a share of the round to itself, and is somewhere in it, but never at the end, where it would touch the next one. */
+  tenant(kind: number, list: readonly string[], stage: number, plot: number): string | null {
+    if (!list.length) return null;
+    const round = Math.floor(plot / ROUND);
+    const i = Math.floor(((plot - round * ROUND) * list.length) / ROUND);
+    const from = round * ROUND + Math.ceil((i * ROUND) / list.length);
+    const share = Math.ceil(((i + 1) * ROUND) / list.length) - Math.ceil((i * ROUND) / list.length);
+    if (plot - from !== hash2(from, this.seed ^ kind) % (share - 1)) return null;
+    const key = round * 64 + stage * 4 + kind;
+    let cards = this.rounds.get(key);
+    if (!cards) this.rounds.set(key, (cards = deal(list, round, hash2(this.seed ^ kind, stage))));
+    return cards[i]!;
   }
 
   /** A bridge is never finished: under the deck hang those who paint it. */
@@ -199,11 +231,9 @@ export class Underground {
 
   private plot(r: Renderer, l: Layer, track: Track, k: number, h: number, x: number, stage: number, time: number): void {
     const upper = CELLARS[stage]!;
-    const turn = this.seed % 97;
     const beat = Math.floor(time * 2.6 + (h % 7) * 0.37) & 1;
-    // About half of the plots were never dug out. Something was left behind in some of those.
-    const cellar = tenant(upper, k + turn);
-    const below = tenant(DEEP[stage]!, k + turn + 5, DEEP_AGAIN);
+    const cellar = this.tenant(ROOM, upper, stage, k);
+    const below = this.tenant(DEEPER, DEEP[stage]!, stage, k);
     let floor = NaN;
     if (cellar) {
       const s = this.rooms.get(cellar)?.[beat];
@@ -211,7 +241,7 @@ export class Underground {
       const y = this.roof(track, x - s.w / 2, x + s.w / 2);
       if (Number.isNaN(y) || this.nextDoor(x, s.w)) return;
       const top = y - (WILD.has(stage) ? COVER + 4 : COVER) - ((h >>> 9) % 8);
-      this.room(r, l, track, s, x, top, !WILD.has(stage) && !DRY.has(cellar), lit(stage));
+      this.room(r, l, track, s, x, top, cellar === WET, !WILD.has(stage), lit(stage));
       floor = top - s.h;
       if (cellar === 'submarine') this.periscope(r, l, track, x + 4, top);
     } else if (below) {
@@ -222,19 +252,12 @@ export class Underground {
     } else {
       const y = this.roof(track, x - 32, x + 32);
       if (Number.isNaN(y) || this.nextDoor(x, 100)) return;
-      const things = finds(stage);
-      const s = (h >>> 5) % 5 < 3 ? this.s(things[wrap(k + turn, things.length)]!) : null;
-      if (s) r.batch.pen().ink(0xc4c8dc).glow(0.18).sprite(s, l.X(x), l.Y(y - COVER - 14 - ((h >>> 20) % 12)) + s.ay);
-      // Mains run past it, but not through a meadow.
-      const main = WILD.has(stage) ? null : this.s(h & 64 ? 'cable-bundle' : 'pipe-h');
-      const joint = this.s(h & 128 ? 'pipe-valve' : 'pipe-joint');
-      floor = y - COVER - 32 - (s?.h ?? 0);
-      if (main && l.Y(floor) < r.viewH + 20) {
-        r.batch.pen().ink(0x9aa2c4);
-        for (let i = -1; i < 1; i++) r.batch.part(main, l.X(x) + i * main.w, l.Y(floor), 0, 0, main.w, main.h);
-        if (joint && !(h & 64)) r.batch.sprite(joint, l.X(x) + (s ? (s.w >> 1) + 12 : 0), l.Y(floor));
-      }
-      floor -= 10;
+      const name = this.tenant(FIND, finds(stage), stage, k);
+      const s = name ? this.s(name) : null;
+      if (!s) this.earth(r, l, track, h, x, y - COVER, stage);
+      else if (MAINS.has(name!)) this.main(r, l, s, h, x, y - COVER - 24);
+      else r.batch.pen().ink(0xc4c8dc).glow(0.18).sprite(s, l.X(x), l.Y(y - COVER - 14 - ((h >>> 20) % 12)) + s.ay);
+      return;
     }
 
     // Further down only under hills: valleys end above it.
@@ -265,6 +288,67 @@ export class Underground {
     }
     this.fade(r, l, floor - BETWEEN);
     r.batch.glow(lit(stage) - 0.06).sprite(s, l.X(at), l.Y(floor - BETWEEN));
+  }
+
+  /** A piece of a main, with a valve or a joint. */
+  private main(r: Renderer, l: Layer, s: Sprite, h: number, x: number, y: number): void {
+    const b = r.batch;
+    b.pen().ink(0x9aa2c4);
+    for (let i = -1; i < 1; i++) b.part(s, l.X(x) + i * s.w, l.Y(y), 0, 0, s.w, s.h);
+    const joint = this.s(h & 128 ? 'pipe-valve' : 'pipe-joint');
+    if (joint && s === this.s('pipe-h')) b.sprite(joint, l.X(x), l.Y(y));
+  }
+
+  /** Where nobody has dug: stones, a seam of pebbles, or roots. Each is made from the number of its plot, so that none is like another. `y`: how high the ground begins. */
+  private earth(r: Renderer, l: Layer, track: Track, h: number, x: number, y: number, stage: number): void {
+    const b = r.batch;
+    const rng = new Rng(h);
+    const kind = rng.next();
+    const [roots, stones] = WILD.has(stage) ? [0.42, 0.78] : [0, 0.5];
+    b.pen();
+    if (kind < roots) {
+      // It comes down from the grass, and what grows out of it is thinner.
+      const root = (from: number, top: number, long: number, lean: number, thick: number): void => {
+        const bend = rng.range(0.05, 0.09);
+        for (let i = 0; i < long; i += 2) {
+          const px = l.X(from + Math.round(i * lean + 3 * Math.sin(i * bend)));
+          const w = Math.max(1, Math.round(thick * (1 - i / long) ** 0.8));
+          const [row, dim] = [l.Y(top - i), 0.9 - (0.55 * i) / long];
+          b.ink(0x6e4c3c, dim);
+          b.rect(px, row, w, 2);
+          if (w > 1) {
+            b.ink(0x9a7256, dim * 0.8);
+            b.rect(px, row, 1, 2);
+          }
+          if (thick > 3 && i > 11 && i < long - 14 && rng.next() < 0.16) root(from + Math.round(i * lean), top - i, rng.int(12, 26), rng.range(0.7, 1.1) * (rng.next() < 0.5 ? -1 : 1), thick / 2);
+        }
+      };
+      for (let n = rng.int(1, 2); n > 0; n--) {
+        const from = x + rng.int(-34, 34);
+        root(from, Math.round(track.ground.y(from / PPM) * PPM) - 13, rng.int(40, 76), rng.range(-0.35, 0.35), rng.range(4, 6));
+      }
+    } else if (kind < stones) {
+      for (let n = rng.int(2, 5); n > 0; n--) {
+        const w = rng.int(5, 13);
+        const tall = Math.max(4, Math.round(w * rng.range(0.45, 0.7)));
+        const deep = rng.int(4, 58);
+        const [px, py] = [l.X(x + rng.int(-52, 52)), l.Y(y - deep)];
+        const dim = 1 - deep / 110;
+        b.ink(0xd8c8bc, 0.17 * dim);
+        const round = w > 8 ? 3 : w > 6 ? 2 : 1;
+        b.rect(px + round, py, w - round * 2, 1);
+        b.rect(px + 1, py + 1, w - 2, 1);
+        b.rect(px, py + 2, w, tall - 3);
+        b.rect(px + round, py + tall - 1, w - round * 2, 1);
+        // The light comes from the upper left, even down here.
+        b.ink(0xf0e2d4, 0.2 * dim);
+        b.rect(px + round, py, w - round * 2 - 1, 1);
+        b.rect(px, py + 2, 1, tall - 3);
+      }
+    } else if (kind < 0.92) {
+      const [from, long, slope, row] = [x - rng.int(30, 60), rng.int(50, 100), rng.range(-0.12, 0.12), y - rng.int(10, 46)];
+      for (let i = 0; i < long; i += rng.int(3, 9)) b.ink(0xe8d8c8, rng.range(0.12, 0.26)).rect(l.X(from + i), l.Y(Math.round(row + i * slope + rng.range(-3, 3))), rng.int(1, 3), rng.int(1, 2));
+    }
   }
 
   /** Every ride passes the house from which the cable is driven, once: under a hilltop, where there is room for it. */
@@ -384,7 +468,7 @@ export class Underground {
     r.batch.pen().ink((g << 16) | ((g + 6) << 8) | (g + 30));
   }
 
-  private room(r: Renderer, l: Layer, track: Track, s: Sprite, x: number, top: number, pipes: boolean, glow: number): void {
+  private room(r: Renderer, l: Layer, track: Track, s: Sprite, x: number, top: number, pipes: boolean, built: boolean, glow: number): void {
     const b = r.batch;
     const row = l.Y(top);
     const left = l.X(x) - s.ax;
@@ -399,6 +483,6 @@ export class Underground {
       }
     }
     if (row > r.viewH + 2) return;
-    b.pen().ink(pipes ? 0xa9b0cc : 0xccd0e0).glow(glow).sprite(s, l.X(x), row);
+    b.pen().ink(built ? 0xa9b0cc : 0xccd0e0).glow(glow).sprite(s, l.X(x), row);
   }
 }

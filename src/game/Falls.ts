@@ -10,7 +10,8 @@ export const whyFell = (cause: CrashCause, s: Session): string => {
     const gap = track.ground.spans.find((g) => g.gap && g.x1 > bike.cx - 3);
     return gap && bike.takeoffX < gap.x0 - 5 ? 'CAME DOWN IN THE GAP' : 'TOO SLOW FOR THE GAP';
   }
-  if (cause === 'wobble') return 'ONE KNOCK TOO MANY';
+  // On the road and not out of the air: he has held the button up a hill until his arms gave way.
+  if (cause === 'wobble') return bike.burden > 0 && bike.airTime === 0 ? 'HELD ON UPHILL' : 'ONE KNOCK TOO MANY';
   if (cause === 'back') return 'TOO FAR BACK';
   if (cause === 'over') return 'OVER THE HANDLEBARS';
   if (cause === 'flip') return Math.abs(bike.airTurn) > 2 ? 'FLIP NOT FINISHED' : bike.airTurn > 0 ? 'LEANED BACK TOO FAR' : 'LANDED ON THE NOSE';

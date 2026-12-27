@@ -1,9 +1,9 @@
 import { C } from '../../art/Palette.ts';
 import { clamp01 } from '../../utils/Math.ts';
-import type { FxId, Happening, Rider, RiderId, Scene, WeaponId } from '../Contract.ts';
+import { PX, type Happening, type Rider, type RiderId, type Scene, type WeaponId } from '../Contract.ts';
 import type { Flecks } from './Flecks.ts';
 import type { Lens } from './Lens.ts';
-import type { Sized } from './Sizes.ts';
+import type { Movers } from './Movers.ts';
 import type { Stage } from './Stage.ts';
 
 const MOTES = [0xfff3d9, 0xf4e5c3] as const;
@@ -11,6 +11,9 @@ const BRIGHT = [0xfff3d9, 0xffffff, 0xffe9a8] as const;
 /** Paper strips at a party. */
 const PARTY = [C.pink, C.taxi, C.cyan, 0x93dc9c, 0xff8f4a, 0xa98bea];
 const DROPS = [0x91c4d7, 0xd8f0f4, 0x68d3d5] as const;
+/** What wheels throw up after the rain, and how many drops a second. */
+const MIST = [0xc3cfda, 0xe4ecf2] as const;
+const SPRAY = 70;
 /** Darker than the light parts of the road. */
 const DUST = [0x8d7d78, 0x74686c, 0xa08f86] as const;
 const LEAVES = [0xe0b34a, 0xd98a3d, 0x64865b, 0xb8543a] as const;
@@ -21,33 +24,45 @@ const JAM = [0xfffbe8, 0xffffff, 0xd8304c] as const;
 const PRINT = [0xfff6e6, 0xe4dccf, 0xb8b4c4] as const;
 const CLOTH = [C.pink, 0xa98bea, 0x8a5fd0] as const;
 
-type Fx = Record<FxId, readonly (Sized | null)[]>;
+/** Metres from the middle of the head of whoever is struck to the star behind it: towards where the blow comes from, and down to the shoulder. For Sammy it stands further out, as his helmet is what one looks at. */
+const STAR = { aside: 0.2, down: 0.16, sammy: 0.42 } as const;
 
 /** What flies about when something happens, and what rushes past because he is fast. */
 export class Sparks {
   private readonly flecks: Flecks;
-  private readonly fx: Fx;
+  private readonly movers: Movers;
+  private readonly fx: Movers['fx'];
   /** Next speck on its way to the camera, next leaf, next scrap of a party. */
   private speck = 0;
   private leaf = 0;
   private party = 0;
   private wake = 0;
+  private spray = 0;
   /** Seconds he has been pushing. */
   private push = 0;
+  /** And who else is pushing. */
+  private readonly pushing = new Set<string>();
 
-  constructor(flecks: Flecks, fx: Fx) {
+  constructor(flecks: Flecks, movers: Movers) {
     this.flecks = flecks;
-    this.fx = fx;
+    this.movers = movers;
+    this.fx = movers.fx;
   }
 
   clear(): void {
-    this.speck = this.leaf = this.party = this.wake = this.push = 0;
+    this.speck = this.leaf = this.party = this.wake = this.spray = this.push = 0;
+    this.pushing.clear();
   }
 
   private static find(scene: Scene, id: RiderId): Rider {
     if (id === 'sammy') return scene.sammy;
     for (const r of scene.rivals) if (r.id === id) return r;
     return scene.sammy;
+  }
+
+  /** Something new in somebody's hand. */
+  shine(n: number, x: number, y: number, { z, v }: Rider): void {
+    this.flecks.emit(n, { x, y, z: z - 0.1, vz: v, vy: 0.4, jitter: 0.9, life: 0.24, art: this.fx.spark, play: 'once', big: 1.4, glow: 1 });
   }
 
   react(h: Happening, scene: Scene, lens: Lens): void {
@@ -57,16 +72,18 @@ export class Sparks {
       case 'hit': {
         const by = Sparks.find(scene, h.by);
         const who = Sparks.find(scene, h.who);
-        // Over a ramp they hit each other high up in the air, and the star goes up there with them.
-        const up = Math.max(who.y, by.y);
+        // The star belongs to whoever is struck, wherever he is thrown: it shines out from behind his head, on the side the blow comes from. Behind both of them, so that neither
+        // the weapon nor a face is covered. It is there at full size at once, as long as the blow holds the picture.
+        const star = (): { x: number; y: number; z: number } => {
+          const head = this.movers.head(who);
+          const k = head.k * PX;
+          return lens.behind(head.x - h.side * (who === sammy ? STAR.sammy : STAR.aside) * k, head.y + STAR.down * k, Math.max(who.z, by.z) + 0.2);
+        };
+        const { x, y, z } = star();
+        // The large one is his. What the others settle among themselves should not look like his doing. And whoever slides into the next one does that because of him: it is the
+        // largest, as it is seen from further away.
+        flecks.emit(1, { x, y, z, with: star, life: 0.2, from: 0.34, art: h.weapon === 'fish' ? fx.slap : fx.thump, play: 'once', big: by.act === 'fall' ? 1.9 : who === sammy || by === sammy ? 1.5 : 1 });
         // Everybody rides on, so whatever flies off flies on for a while, too.
-        // The star shines from behind both of them, so that neither the weapon nor a face is covered, and is seen where the blow lands: between
-        // the two, at the shoulder that is hit. It is there at full size at once, as long as the blow holds the picture.
-        const z = Math.max(h.z, by.z) + 0.2;
-        const x = lens.across(h.x - h.side * Math.min(0.45, Math.abs(h.x - by.x) / 2), h.z, z);
-        const y = up + 1.55;
-        // The large one is his. What the others settle among themselves should not look like his doing.
-        flecks.emit(1, { x, y, z, vz: who.v, life: 0.2, from: 0.34, art: h.weapon === 'fish' ? fx.slap : fx.thump, play: 'once', big: who === sammy || by === sammy ? 1.5 : 1 });
         this.scraps(h.weapon, x, y, z - 0.05, who.v, h.side);
         break;
       }
@@ -80,17 +97,30 @@ export class Sparks {
         flecks.emit(4, { x: h.x, y: 0.15, z: h.z, vz: v * 0.6, jitter: 1.1, spread: 0.3, life: 0.5, drag: 2, art: fx.dust, play: 'once', big: 0.9 });
         break;
       }
-      case 'bump':
-        flecks.emit(1, { x: h.x, y: 0.9, z: h.z - 0.1, vz: sammy.v, life: 0.22, from: 0.34, art: fx.thump, play: 'once', big: h.who === 'sammy' ? 1.5 : 1 });
-        flecks.emit(6, { x: h.x, y: 0.3, z: h.z, vz: sammy.v, jitter: 1.4, life: 0.5, drag: 2, art: fx.dust, play: 'once' });
+      case 'bump': {
+        // Metal gives way to nobody: all of it stays where the two of them have met, at the pace of the car and not at his.
+        const vz = h.v ?? 0;
+        // When it throws Sammy off, the star shines out between him and the car, and so far that all of him is seen against it.
+        if (h.crash) flecks.emit(1, { x: h.x, y: 1.05, z: h.z + 0.1, vz, life: 0.22, from: 0.34, art: fx.thump, play: 'once', big: 2.4 });
+        else flecks.emit(1, { x: h.x, y: 0.9, z: h.z - 0.1, vz, life: 0.22, from: 0.34, art: fx.thump, play: 'once', big: h.who === 'sammy' ? 1.5 : 1 });
+        flecks.emit(h.crash ? 10 : 6, { x: h.x, y: 0.3, z: h.z, vz, jitter: h.crash ? 2.2 : 1.4, life: 0.5, drag: 2, art: fx.dust, play: 'once' });
         break;
+      }
+      case 'rev': {
+        // The back wheel turns on the spot and throws it at us.
+        const { x, z } = Sparks.find(scene, h.who);
+        flecks.emit(6, { x, y: 0.08, z: z - 0.12, vz: -1.8, vy: 0.35, jitter: 0.8, spread: 0.1, life: 0.5, drag: 2, art: fx.dust, play: 'once', big: 0.6 });
+        break;
+      }
       case 'land':
         flecks.emit(12, { x: sammy.x, y: 0.05, z: sammy.z - 0.1, vz: sammy.v * 0.88, vy: 0.6, jitter: 1.7, life: 0.26, drag: 2, size: 0.06, end: 1.6, colors: DUST, alpha: 0.7 });
         break;
-      case 'pick':
-      case 'steal':
-        flecks.emit(7, { x: sammy.x + 0.3, y: sammy.y + 1.2, z: sammy.z - 0.1, vz: sammy.v, vy: 0.8, jitter: 1.5, life: 0.35, art: fx.spark, play: 'once', big: 1.4, glow: 1 });
+      case 'snatch': {
+        // Out of Sammy's hand into one between the two of them.
+        const who = Sparks.find(scene, h.who);
+        this.shine(7, who.x + (sammy.x > who.x ? 0.4 : -0.4), who.y + 1.3, who);
         break;
+      }
       case 'broke':
         this.scraps(h.weapon, sammy.x + 0.5, sammy.y + 1.6, sammy.z, sammy.v, 1);
         this.scraps(h.weapon, sammy.x + 0.5, sammy.y + 1.6, sammy.z, sammy.v, -1);
@@ -113,6 +143,17 @@ export class Sparks {
         break;
       default:
     }
+  }
+
+  /** Dust behind his back wheel. `much`: a small cloud instead of a trace. */
+  private dust(r: Rider, n: number, much: boolean): void {
+    this.flecks.emit(n, { x: r.x, y: 0.04, z: r.z - 0.06, vy: 0.5, vz: r.v * 0.86, spread: much ? 0.14 : 0.07, jitter: much ? 1.2 : 0.8, life: much ? 0.28 : 0.2, drag: 1.5, size: much ? 0.075 : 0.05, end: 1.7, colors: DUST, alpha: 0.6 });
+  }
+
+  /** A drop or two behind somebody's back wheel. */
+  private veil({ x, y, z, v, act }: Rider, from: number, n: number): void {
+    if (y > 0.05 || v < 6 || act === 'fall' || act === 'sit' || z < from + 2.5 || z > from + 24) return;
+    this.flecks.emit(n * clamp01(v / 16), { x, y: 0.05, z: z - 0.15, vy: 0.8, vz: v * 0.8, spread: 0.05, jitter: 0.45, life: 0.3, gravity: 3, drag: 1, size: 0.03, end: 2.2, colors: MIST, alpha: 0.4 });
   }
 
   /**
@@ -143,7 +184,9 @@ export class Sparks {
     const { sammy, course } = scene;
     const { lens } = s;
     // Specks in the air show how fast he is, most of all while he boosts.
-    this.speck -= dt * clamp01((sammy.v - 9) / 10) * (sammy.boosting && !s.calm ? 90 : 16);
+    // Half as many where leaves come down or the signs shine: there is enough in the air.
+    const full = sammy.z > course.sections[1]!.from && sammy.z < course.sections[2]!.to ? 0.5 : 1;
+    this.speck -= dt * clamp01((sammy.v - 9) / 10) * (sammy.boosting && !s.calm ? 90 : 16) * full;
     for (; this.speck < 0; this.speck++) {
       const side = flecks.rnd() < 0.5 ? -1 : 1;
       // Never in the middle, where one has to see something.
@@ -160,10 +203,27 @@ export class Sparks {
     }
     // The wheel throws up a little dust, but only for a reason: as he sets off, as he starts to push, and when he throws the bike around.
     this.push = sammy.boosting ? this.push + dt : 0;
-    const why = (scene.t > 0 && scene.t < 0.9) || (this.push > 0 && this.push < 0.4) || Math.abs(sammy.lean) > 0.75;
-    if (why && sammy.y < 0.05 && sammy.v > 1 && sammy.act !== 'fall' && sammy.act !== 'sit') this.wake -= dt * 40;
-    for (; this.wake < 0; this.wake++) {
-      flecks.emit(1, { x: sammy.x, y: 0.04, z: sammy.z - 0.06, vy: 0.5, vz: sammy.v * 0.86, spread: 0.07, jitter: 0.8, life: 0.2, drag: 1.5, size: 0.05, end: 1.7, colors: DUST, alpha: 0.6 });
+    // A push is worth a small cloud: one has to see that it has worked.
+    const pushes = this.push > 0 && this.push < 0.4;
+    const why = (scene.t > 0 && scene.t < 0.9) || pushes || Math.abs(sammy.lean) > 0.75;
+    if (why && sammy.y < 0.05 && sammy.v > 1 && sammy.act !== 'fall' && sammy.act !== 'sit') this.wake -= dt * (pushes ? 120 : 40);
+    for (; this.wake < 0; this.wake++) this.dust(sammy, 1, pushes);
+    // One puff for anybody else who starts to push within sight: there somebody is after something.
+    for (const r of scene.rivals) {
+      if (!r.boosting) this.pushing.delete(r.id);
+      else if (!this.pushing.has(r.id)) {
+        this.pushing.add(r.id);
+        const d = r.z - lens.z;
+        if (d > 3 && d < 26 && r.y < 0.05) this.dust(r, 12, true);
+      }
+    }
+    // After the rain every wheel draws a fine veil of water behind it, thin enough to see the road through it.
+    if (s.wet) {
+      this.spray -= dt * SPRAY;
+      for (; this.spray < 0; this.spray++) {
+        this.veil(sammy, lens.z, 1);
+        for (const r of scene.rivals) this.veil(r, lens.z, 0.4);
+      }
     }
     // Paper rain, thrown out of the windows, for the whole block and at the end.
     if (this.party > 0) {

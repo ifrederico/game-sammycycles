@@ -3,6 +3,7 @@ import { DISTANCE, HOUSES, HOUSE_STYLES, NEXT_BLOCK, SHOPFRONTS, THEMES, VIEWS }
 import type { BlockTheme } from '../art/BlockArt.ts';
 import type { Backdrop, StackStyle } from '../art/SkylineArt.ts';
 import { GATE } from '../art/bay/border/Seam.ts';
+import { SLIDES } from '../art/bay/oceanbeach/Ground.ts';
 import { mix } from '../art/Bitmap.ts';
 import { C } from '../art/Palette.ts';
 import { PPM } from '../game/GameConfig.ts';
@@ -14,6 +15,8 @@ import { Rng, hash2 } from '../utils/Random.ts';
 import { BAY_BRIDGE, CHINATOWN, GOLDEN_GATE, LAP, OCEAN_BEACH, PARK_STAGE, STAGES, WHARF } from './Stages.ts';
 import type { Leg, Track } from './Track.ts';
 import type { Plot } from './bay/View.ts';
+import { sway } from './Sway.ts';
+import type { Wind } from './Wind.ts';
 
 /** Where the near buildings stand: this many pixels above the riding line, behind the far pavement. */
 const FRONT_LIFT = 24;
@@ -44,6 +47,10 @@ interface NearBuilding {
   whole: { s: Sprite; eaves: number } | null;
   /** An open place through which one sees far. Nobody stands in front of it. */
   view: boolean;
+  /** Whether a tree or a bush stands on it. */
+  leafy: boolean;
+  /** Whether it is loose sand. */
+  sandy: boolean;
   /** Whether something green grows over the wall below it. */
   ivy: boolean;
 }
@@ -59,9 +66,14 @@ interface Recent {
   style: string;
   shops: string[];
   houses: string[];
+  /** The last whole houses in the coats they had. */
+  coats: string[];
   /** The colour of the wall next door. */
   paint: number;
   lots: string[];
+  /** Where the houses take turns: all shapes in the order in which they stood here, and the pixel at which a shop sign hung or an open place lay last. */
+  turns: string[];
+  signs: Record<string, number>;
   /** Houses since the last open place. */
   row: number;
 }
@@ -105,7 +117,28 @@ export const behindGate = (track: Track, layer: 'mid' | 'far', a: number, z: num
   return leg.stage === CHINATOWN && z > at - EMPTY[layer][0] && a < at + EMPTY[layer][1];
 });
 
+/** Whether two walls next to each other can be told apart. */
+const apart = (a: number, b: number): boolean => b < 0 || Math.abs((a >> 16) - (b >> 16)) + Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.abs((a & 255) - (b & 255)) > 48;
+
 const NEAR_CELL = 288;
+/** So many open places until one that everybody would know again may come back: about 15 seconds. */
+const SELDOM = 28;
+/** Where the houses take turns, neither a shop sign nor an open place comes back before so many pixels: 15 seconds at 124 km/h. */
+const SIGN_REST = 6200;
+/**
+ * Of all shapes this share has to stand between a house and the next of its kind. Where none of those that have waited so long fits,
+ * the next share counts: a hole in the street would be worse. The house is drawn from the `WAITING` that have waited longest.
+ */
+const TURNS = [0.84, 0.72, 0.6, 0.4] as const;
+const WAITING = 5;
+/** How long a house of modules may be where they take turns, and how much of a block may stay empty at its end. */
+const LENGTHS = [72, 96, 120] as const;
+const SLACK = 10;
+/** Open places with something in them that the wind can move. */
+const LEAFY = /^ob-(cypress|pine|scrub)/;
+/** Plots of loose sand. It runs down to a plot below them, and the height of its edge. */
+const SANDY = /^ob-(path|cypress|pine|scrub|dune|fire)/;
+const SAND_EDGE = 9;
 /** Open places through which one sees far. */
 const VIEW = /-(view|climb|crooked|stairs|row|path-\d)$/;
 /** Hillsides are put together from columns this wide, so that they can fall away towards the edge of their neighborhood. */
@@ -125,6 +158,8 @@ export class Buildings {
   private seed = 1;
   /** In which block each of the open places of a theme stands. */
   private readonly sites = new Map<string, number>();
+  /** What moves the trees that stand in the open places. */
+  wind: Wind | null = null;
   /** Stretches that belong to a sight. */
   plots: readonly Plot[] = [];
 
@@ -155,8 +190,8 @@ export class Buildings {
     const theme = THEMES[STAGES[leg.stage]!.id];
     const before = this.near.get(cell - 1)?.last;
     const last: Recent = {
-      style: before?.style ?? '', shops: [...(before?.shops ?? [])], houses: [...(before?.houses ?? [])], paint: before?.paint ?? -1,
-      lots: [...(before?.lots ?? [])], row: before?.row ?? 0,
+      style: before?.style ?? '', shops: [...(before?.shops ?? [])], houses: [...(before?.houses ?? [])], coats: [...(before?.coats ?? [])], paint: before?.paint ?? -1,
+      lots: [...(before?.lots ?? [])], turns: [...(before?.turns ?? [])], signs: { ...before?.signs }, row: before?.row ?? 0,
     };
     if (!theme) return { items, last };
     const due = this.due(cell, track, leg, theme);
@@ -173,6 +208,7 @@ export class Buildings {
         lot.ivy = ivy;
         lot.view = true;
         last.lots.push(must);
+        last.signs[must] = x;
         if (this.clear(track, x / PPM, (x + s.w) / PPM, 'lot') && !this.kept(x, s.w, 6)) {
           this.seat(lot, track);
           items.push(lot);
@@ -187,12 +223,14 @@ export class Buildings {
       const at = (px: number): number => track.ground.y(clamp(px / PPM, track.ground.x0, track.ground.x1)) * PPM;
       const falls = theme.fall !== undefined && at(x) - at(x + 96) > 5;
       const open = last.row >= (theme.row ?? Infinity) ? 1 : falls ? theme.fall! : theme.open ?? 0.17;
-      const item = rng.chance(open) && theme.lots.length ? this.makeLot(rng, theme, x, falls ? Math.min(room, 96) : room, last)
-        : (theme.whole && rng.chance(theme.whole) ? this.makeHouse(rng, theme, x, room, last) : null) ?? this.makeBuilding(rng, theme, x, room, last);
+      const lot = rng.chance(open) && theme.lots.length > 0;
+      const item = (lot ? this.makeLot(rng, theme, x, falls ? Math.min(room, 96) : room, last) : null)
+        ?? (theme.turns ? this.makeNext(rng, theme, x, room, last) : lot ? null
+        : (theme.whole && rng.chance(theme.whole) ? this.makeHouse(rng, theme, x, room, last) : null) ?? this.makeBuilding(rng, theme, x, room, last));
       if (!item) break;
       item.ivy = ivy;
       last.row = item.kind === 'building' ? last.row + 1 : 0;
-      if (this.clear(track, item.x / PPM, (item.x + item.w) / PPM, item.kind) && !this.kept(item.x, item.w, item.w * 0.4)) {
+      if (this.clear(track, item.x / PPM, (item.x + item.w) / PPM, item.kind) && !this.kept(item.x, item.w, item.view ? 6 : item.w * 0.4)) {
         this.seat(item, track);
         items.push(item);
       }
@@ -345,40 +383,90 @@ export class Buildings {
   private blank(kind: NearBuilding['kind'], x: number, w: number, seed: number): NearBuilding {
     return {
       kind, x, w, base: 0, low: 0, floors: 0, seed, style: '', pieces: [], bays: [], top: null, topH: 0, roofs: [],
-      wall: 0x6b5a66, side: 0x4a4258, whole: null, view: false, ivy: false,
+      wall: 0x6b5a66, side: 0x4a4258, whole: null, view: false, leafy: false, sandy: false, ivy: false,
     };
   }
 
   private makeLot(rng: Rng, theme: BlockTheme, x: number, room: number, last: Recent): NearBuilding | null {
-    const names = theme.lots.filter((n) => this.atlas.has(n) && this.atlas.get(n).w <= room);
+    const names = theme.lots.filter((n) => this.atlas.has(n) && this.atlas.get(n).w <= room && !(theme.seldom?.includes(n) && last.lots.includes(n))
+      // By the sea half of the street stands open: no plot can wait so long there, or houses would close the view.
+      && !(theme.turns && (theme.open ?? 0) < 0.3 && x - (last.signs[n] ?? -Infinity) < SIGN_REST));
     if (!names.length) return null;
-    const name = Buildings.other(rng, names, last.lots);
+    const name = Buildings.other(rng, names, theme.turns ? last.lots : last.lots.slice(-5));
     last.lots.push(name);
-    if (last.lots.length > 5) last.lots.shift();
+    last.signs[name] = x;
+    if (last.lots.length > SELDOM) last.lots.shift();
     const s = this.atlas.get(name);
     const b = this.blank('lot', x, s.w, rng.int(0, 255));
     b.pieces.push({ s, w: s.w });
     b.view = VIEW.test(name);
+    b.leafy = LEAFY.test(name);
+    b.sandy = SANDY.test(name);
     return b;
   }
 
+  /**
+   * The next house where they take turns (`BlockTheme.turns`): one of those that have waited longest, whether it is drawn whole or put together.
+   * It has to leave a rest of the block that other rested houses can fill, or the narrow ones would have to stand in every gap.
+   */
+  private makeNext(rng: Rng, theme: BlockTheme, x: number, room: number, last: Recent): NearBuilding | null {
+    const quiet = (sign: string): boolean => !sign || x - (last.signs[sign] ?? -Infinity) > SIGN_REST;
+    const kinds: { name: string; widths: readonly number[]; since: number; walls: readonly number[] }[] = [];
+    const add = (name: string, widths: readonly number[], walls: readonly number[]): void => {
+      const at = last.turns.lastIndexOf(name);
+      // Those that have not been here yet come first, in any order.
+      kinds.push({ name, widths, since: at < 0 ? 1000 + rng.next() : last.turns.length - at, walls });
+    };
+    for (const n of theme.houses ?? []) {
+      const h = HOUSES[n];
+      if (h && this.atlas.has(`${n}-0`)) add(n, h.walls.some((_, i) => quiet(h.shops?.[i] ?? '')) ? [h.w] : [], h.walls);
+    }
+    for (const n of theme.styles) add(n, LENGTHS, [HOUSE_STYLES[n]!.wall]);
+    let pool: (readonly [name: string, w: number])[] = [];
+    for (const share of TURNS) {
+      const rested = kinds.filter((k) => k.since > kinds.length * share && k.widths.length);
+      // Which rests can be filled to the end with houses that are rested.
+      const full: boolean[] = [];
+      for (let rest = 0; rest <= room; rest++) full[rest] = rest <= SLACK || rested.some((k) => k.widths.some((w) => w <= rest && full[rest - w]!));
+      const fits = (k: (typeof kinds)[number]): number[] => k.widths.filter((w) => w <= room && full[room - w]!);
+      pool = rested.filter((k) => fits(k).length && k.walls.some((c) => apart(c, last.paint)))
+        .sort((a, b) => b.since - a.since).slice(0, WAITING).map((k) => [k.name, rng.pick(fits(k))]);
+      if (pool.length) break;
+    }
+    if (!pool.length) return null;
+    const [name, w] = rng.pick(pool);
+    last.turns.push(name);
+    if (last.turns.length > 90) last.turns.shift();
+    if (HOUSES[name]) return this.makeHouse(rng, { ...theme, houses: [name] }, x, room, last, quiet);
+    last.paint = HOUSE_STYLES[name]!.wall;
+    return this.makeBuilding(rng, { ...theme, styles: [name] }, x, room, last, w, quiet);
+  }
+
   /** One of the houses that are drawn whole, in a coat of paint that the neighbours do not have. */
-  private makeHouse(rng: Rng, theme: BlockTheme, x: number, room: number, last: Recent): NearBuilding | null {
+  private makeHouse(rng: Rng, theme: BlockTheme, x: number, room: number, last: Recent, quiet?: (sign: string) => boolean): NearBuilding | null {
     const names = (theme.houses ?? []).filter((n) => HOUSES[n] && HOUSES[n]!.w <= room && this.atlas.has(`${n}-0`));
     if (!names.length) return null;
     const name = Buildings.other(rng, names, last.houses);
     const house = HOUSES[name]!;
     last.houses.push(name);
     if (last.houses.length > 4) last.houses.shift();
-    const all = house.walls.map((_, i) => i);
-    const other = all.filter((i) => house.walls[i] !== last.paint);
+    // A sign that was read a moment ago is out of the question; after that only the colour next door matters.
+    const all = house.walls.map((_, i) => i).filter((i) => !quiet || quiet(house.shops?.[i] ?? ''));
+    const other = all.filter((i) => (quiet ? apart(house.walls[i]!, last.paint) : house.walls[i] !== last.paint));
     // Another colour than next door, and a shop that has not been seen for a while.
     const fresh = other.filter((i) => !last.shops.includes(house.shops?.[i] ?? ''));
-    const coat = rng.pick(fresh.length ? fresh : other.length ? other : all);
+    // Of those the one that was seen longest ago: the very same house does not come back while anybody still remembers it.
+    const seen = (i: number): number => last.coats.lastIndexOf(`${name}-${i}`);
+    const pool = fresh.length ? fresh : other.length ? other : all;
+    const oldest = Math.min(...pool.map(seen));
+    const coat = rng.pick(pool.filter((i) => seen(i) === oldest));
+    last.coats.push(`${name}-${coat}`);
+    if (last.coats.length > 28) last.coats.shift();
     const shop = house.shops?.[coat];
     if (shop) {
       last.shops.push(shop);
       if (last.shops.length > 8) last.shops.shift();
+      last.signs[shop] = x;
     }
     const wall = house.walls[coat]!;
     last.paint = wall;
@@ -389,13 +477,13 @@ export class Buildings {
     return b;
   }
 
-  private makeBuilding(rng: Rng, theme: BlockTheme, x: number, room: number, last: Recent): NearBuilding | null {
+  private makeBuilding(rng: Rng, theme: BlockTheme, x: number, room: number, last: Recent, length = 0, quiet?: (sign: string) => boolean): NearBuilding | null {
     const { atlas } = this;
     if (!theme.styles.length) return null;
     const styleName = theme.styles.length > 2 || rng.chance(0.8) ? Buildings.other(rng, theme.styles, [last.style]) : rng.pick(theme.styles);
     const style = HOUSE_STYLES[styleName]!;
     const most = Math.floor(room / 24) * 24;
-    const want = Math.min(most, rng.pick([72, 72, 96, 96, 120, 144]));
+    const want = length || Math.min(most, rng.pick([72, 72, 96, 96, 120, 144]));
     if (want < 48) return null;
     const b = this.blank('building', x, want, rng.int(0, 255));
     b.style = styleName;
@@ -406,11 +494,12 @@ export class Buildings {
     b.floors = rng.int(low, high);
     let left = want;
     if (rng.chance(0.72)) {
-      const shops = theme.shops.filter((n) => atlas.has(n) && SHOPFRONTS[n]!.w <= left);
+      const shops = theme.shops.filter((n) => atlas.has(n) && SHOPFRONTS[n]!.w <= left && (!quiet || quiet(n)));
       if (shops.length) {
         const name = Buildings.other(rng, shops, last.shops);
         last.shops.push(name);
         if (last.shops.length > 5) last.shops.shift();
+        last.signs[name] = x;
         const w = SHOPFRONTS[name]!.w;
         b.pieces.push({ s: atlas.get(name), w });
         left -= w;
@@ -477,13 +566,35 @@ export class Buildings {
           const x = l.X(edge);
           const back = cx + (x - cx) * DEPTH;
           if (edge === it.x ? back >= x : back <= x) continue;
-          const ty = cy + (top - cy) * DEPTH;
+          const deep = (y: number): number => cy + (y - cy) * DEPTH;
+          const [x0, x1] = [Math.round(x), Math.round(back)];
           b.ink(mix(it.side, C.navy, 0.18));
-          b.quad(Math.round(x), top, Math.round(back), ty, Math.round(back), bottom, Math.round(x), bottom);
+          b.quad(x0, top, x1, deep(top), x1, bottom, x0, bottom);
+          if (Math.abs(x1 - x0) < 5) continue;
+          // Its boards run away from us like everything else on it, under a dark edge of the roof.
+          b.ink(mix(it.side, C.navy, 0.3));
+          b.quad(x0, top, x1, deep(top), x1, deep(top + 4), x0, top + 4);
+          for (let y = top + 12; y < bottom - 6; y += 8) b.quad(x0, y, x1, deep(y), x1, deep(y) + 1, x0, y + 1);
         }
       }
     }
+    let last: NearBuilding | null = null;
+    for (let c = c0; c <= c1; c++) {
+      for (const it of this.near.get(c)!.items) {
+        if (last?.sandy && it.base < last.base) this.slide(r, last, it, fog);
+        else if (last && it.sandy && last.base < it.base) this.slide(r, it, last, fog);
+        last = it;
+      }
+    }
     for (let c = c0; c <= c1; c++) for (const it of this.near.get(c)!.items) this.drawFront(r, it, fog, time);
+  }
+
+  /** Down a hill the plots of a beach lie one below the other like stairs. Their sand does not: it runs down behind the next one. */
+  private slide(r: Renderer, from: NearBuilding, to: NearBuilding, fog: number): void {
+    const right = to.x > from.x;
+    const i = SLIDES.findIndex((h) => h >= from.base - to.base + 2);
+    const s = this.atlas.get(`ob-slide-${right ? 'right' : 'left'}-${i < 0 ? SLIDES.length - 1 : i}`);
+    r.batch.pen().fog(fog).outdoors().sprite(s, r.layers.street.X(right ? from.x + from.w : from.x - 1), r.layers.street.Y(from.base + SAND_EDGE));
   }
 
   /** What stands open on a slope stands on big stones. */
@@ -536,7 +647,8 @@ export class Buildings {
     let px = x;
     if (it.kind === 'lot') b.outdoors();
     for (const p of it.pieces) {
-      b.sprite(p.s, px + p.s.ax, y);
+      if (it.leafy && this.wind) sway(b, this.wind, p.s, px + p.s.ax, y, it.x, it.seed);
+      else b.sprite(p.s, px + p.s.ax, y);
       r.lights.sprite(p.s, px + p.s.ax, y);
       px += p.w;
     }

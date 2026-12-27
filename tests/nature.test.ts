@@ -5,9 +5,12 @@ import { Session } from '../src/game/Session.ts';
 import { CLEAR } from '../src/rendering/Lighting.ts';
 import { Nature } from '../src/world/Nature.ts';
 import { Ropes } from '../src/world/Ropes.ts';
+import { PARK_STAGE } from '../src/world/Stages.ts';
 import { Wind } from '../src/world/Wind.ts';
+import { Theatre } from './theatre.ts';
 
-const { atlas } = buildArt();
+const art = buildArt();
+const { atlas } = art;
 
 const ride = (stage: number): Session => {
   const s = new Session();
@@ -120,4 +123,35 @@ describe('the second physics world', () => {
     expect(most).toBeGreaterThan(20);
     expect(most).toBeLessThanOrEqual(320);
   });
+
+  it('moves every tree along the road, each in its own time', () => {
+    const t = new Theatre(art);
+    t.begin({ stage: PARK_STAGE, seed: 3 });
+    const { batch, layers: { street } } = t.r;
+    const patch = batch.patch.bind(batch);
+    const trees = new Map(atlas.names().filter((n) => /^(tree|palm|pk-(cypress|gum|palm))/.test(n)).map((n) => [`${atlas.get(n).u} ${atlas.get(n).v}`, atlas.get(n)]));
+    const tops = new Map<string, number[]>();
+    let crown = 0;
+    let tree = '';
+    batch.patch = ((...a: Parameters<typeof patch>) => {
+      const [x, , , , , , , , u, v, u1, v1] = a;
+      const key = `${Math.min(u, u1)} ${v}`;
+      // The first strip of a tree is its top, the last one its foot, which stays where it is.
+      if (trees.has(key)) [tree, crown] = [key, x];
+      const s = trees.get(tree);
+      if (s && v1 === s.v + s.h) {
+        const at = `${tree} ${x + street.ix}`;
+        tops.set(at, [...(tops.get(at) ?? []), crown - x]);
+        tree = '';
+      }
+      return patch(...a);
+    }) as typeof patch;
+    for (let i = 0; i < 1500; i++) t.picture();
+    const long = [...tops.values()].filter((q) => q.length > 90);
+    expect(long.length).toBeGreaterThan(8);
+    const moving = long.filter((q) => new Set(q).size > 1);
+    expect(moving.length / long.length).toBeGreaterThan(0.8);
+    // No jolts: from one picture to the next a crown moves by a pixel or two.
+    for (const q of long) for (let i = 1; i < q.length; i++) expect(Math.abs(q[i]! - q[i - 1]!)).toBeLessThan(4);
+  }, 60_000);
 });

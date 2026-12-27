@@ -4,7 +4,7 @@ import { BIG, paintText, textWidth, TINY } from '../../Font.ts';
 import { C, R, type Ramp } from '../../Palette.ts';
 import { CREAM, GLOW, GOLD, JADE, LACQUER, lantern, neon, NIGHT, sign, TUBE, type Sign, type Tube, win } from './Tools.ts';
 
-/** Ten shops, 48 wide and 48 tall: a lit board, one window that shows what is sold, and a door. */
+/** The shops, 48 wide and 48 tall: a lit board, one window that shows what is sold, and a door. */
 
 type Goods = (b: Bitmap, x: number, y: number) => void;
 
@@ -159,6 +159,144 @@ const noodles: Goods = (b, x, y) => {
   b.rect(x, y + 19, W, 4, 0x7a3c34, GLOW).hline(x, y + 19, W, 0xffd8a0, GLOW);
 };
 
+/** The catch on ice, and a tank with those who are still thinking about it. */
+const catchOfTheDay: Goods = (b, x, y) => {
+  back(b, x, y, 0x2f6f8c);
+  b.rect(x + 1, y + 1, 26, 10, 0x4fb0c0, GLOW).hline(x + 1, y + 1, 26, 0xc0f4f0, GLOW).frame(x, y, W, 12, 0x24405c);
+  for (const [i, j, c] of [[3, 3, 0xf0803c], [13, 6, 0xffd868], [20, 3, 0xf0604a]] as const) art(b, x + i, y + j, ['.ooo.o', 'okoooo', '.ooo.o'], { o: c, k: NIGHT });
+  for (const i of [9, 24]) for (let k = 0; k < 3; k++) b.px(x + i, y + 3 + k * 3, 0xe8ffff, neon(16 + k));
+  b.rect(x, y + 13, W, 10, 0xd0e8f0, GLOW).hline(x, y + 13, W, 0xffffff, GLOW).hline(x, y + 22, W, 0x8ab0c8, GLOW);
+  for (const [i, j, c] of [[1, 14, 0x7088a8], [10, 14, 0xe88a7a], [19, 14, 0x7088a8], [4, 18, 0xe88a7a], [14, 18, 0x7088a8]] as const) art(b, x + i, y + j, ['.wwww..w', 'wkwwwwww', '.cccc..c'], { w: mix(c, C.paper, 0.35), c, k: NIGHT });
+};
+
+/** Orchids, plum blossom, a tangerine tree. */
+const flowers: Goods = (b, x, y) => {
+  back(b, x, y, 0x6a4a68);
+  bust(b, x + 14, y + 20, 14, { shirt: 0xf0a0b0, hair: 0x2b2738, style: 'long' });
+  for (const [i, c, h] of [[3, 0xff7aa4, 15], [8, 0xffd868, 10], [20, 0xf4f0ff, 13], [25, 0xf0604a, 16]] as const) {
+    b.vline(x + i, y + 20 - h, h, 0x3f8a5c, GLOW);
+    for (let k = 0; k < 4; k++) b.rect(x + i - 1 + (k % 2 ? 1 : -1), y + 20 - h + k * 3, 3, 2, c, GLOW).px(x + i - 1 + (k % 2 ? 1 : -1), y + 20 - h + k * 3, mix(c, C.paper, 0.6), GLOW);
+    b.rect(x + i - 2, y + 18, 5, 4, 0x3a6ca8, GLOW).hline(x + i - 2, y + 18, 5, 0xa0d0f0, GLOW);
+  }
+  b.hline(x, y + 22, W, 0x3a2440, GLOW);
+};
+
+/** Books, read from the other end. */
+const books: Goods = (b, x, y) => {
+  back(b, x, y, 0x8a5a3c);
+  const hues = [0xc8443c, 0x3f7f80, 0xe8b850, 0x4a5a9a, 0xf0e0c0, 0x6a9a5a];
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < (row === 2 ? 4 : 9); i++) {
+      const c = hues[(i * 5 + row * 2) % 6]!;
+      const h = 4 + ((i * 3 + row) % 3);
+      b.rect(x + 1 + i * 3, y + 7 + row * 7 - h, 2, h, c, GLOW).px(x + 1 + i * 3, y + 7 + row * 7 - h + 1, mix(c, C.paper, 0.6), GLOW);
+    }
+    shelf(b, x, y + 7 + row * 7, W);
+  }
+  bust(b, x + 20, y + 21, 14, { shirt: 0x4a5a9a, hair: 0xd8d4d0, glasses: true });
+};
+
+/** Folded while they are hot, a paper in each of them. */
+const cookies: Goods = (b, x, y) => {
+  back(b, x, y, 0xc8783c);
+  b.rect(x, y + 1, W, 3, 0xffd890, GLOW);
+  bust(b, x + 7, y + 19, 14, { shirt: 0xfff0d8, hair: 0xd8d4d0, style: 'bun', apron: 0xd8483c });
+  for (const [i, j] of [[14, 14], [20, 14], [17, 10], [23, 10], [20, 6]] as const) art(b, x + i, y + j, ['.ooo.', 'oOOoo', 'oo.oo'], { o: 0xd89040, O: 0xffd88a });
+  b.rect(x, y + 18, W, 5, 0x8a4430, GLOW).hline(x, y + 18, W, 0xffd8a0, GLOW);
+  for (let i = 2; i < 26; i += 6) b.rect(x + i, y + 20, 4, 1, 0xfff6e2, GLOW);
+};
+
+/** Tin and paper: a top, a kite reel, a boat, a windmill that turns. */
+const toys: Goods = (b, x, y) => {
+  back(b, x, y, 0x3f7f98);
+  art(b, x + 2, y + 2, ['rr..yy', 'rrr.yy', '..kk..', '..kk..', 'gg.bbb', 'gg..bb'], { r: 0xf0504a, y: 0xffd868, g: 0x58c888, b: 0x8a6ad0, k: 0xfff6e2 });
+  b.vline(x + 5, y + 8, 5, 0xe8c07c, GLOW);
+  art(b, x + 12, y + 3, ['....w....', '....ww...', '....www..', '....wwww.', '....k....', 'rrrrrrrrr', '.rrrrrrr.'], { w: 0xfff6e2, k: 0x7a4630, r: 0xf0504a });
+  shelf(b, x, y + 12, W);
+  art(b, x + 2, y + 14, ['...k...', '.yyyyy.', 'rrrrrrr', '.bbbbb.', '..bbb..', '...k...'], { k: 0xfff6e2, y: 0xffd868, r: 0xf0504a, b: 0x3a6ca8 });
+  art(b, x + 11, y + 15, ['..gggg...', '..gcgcg..', 'ggggggggg', '.kk...kk.', '.kk...kk.'], { g: 0x58c888, c: 0xe8ffff, k: NIGHT });
+  art(b, x + 22, y + 15, ['.rr..', 'rrrr.', 'yyyyk', 'bbbbk', '.bb..'], { r: 0xf0504a, y: 0xffd868, b: 0x8a6ad0, k: 0xe8c07c });
+  shelf(b, x, y + 20, W);
+};
+
+/** Strings of them hang from a bar, single ones lie on velvet. */
+const pearls: Goods = (b, x, y) => {
+  back(b, x, y, 0x3a2f6c);
+  b.rect(x, y + 1, W, 2, 0xd8c8ff, GLOW).hline(x + 2, y + 4, W - 4, GOLD[3], GLOW);
+  for (let k = 0; k < 6; k++) for (let j = 0; j < 7 - (k % 2) * 2; j++) b.rect(x + 3 + k * 4, y + 5 + j, 1, 1, j % 2 ? 0xc8b0e0 : k % 3 ? 0xfff6ea : 0xffd0dc, GLOW).px(x + 4 + k * 4, y + 5 + j, j % 2 ? 0xfff6ea : 0xc8b0e0, GLOW);
+  shelf(b, x, y + 14, W);
+  for (let i = 0; i < 3; i++) {
+    b.rect(x + 1 + i * 9, y + 17, 8, 4, [0x8a2f4c, 0x2f5a7c, 0x8a2f4c][i]!, GLOW).hline(x + 1 + i * 9, y + 16, 8, GOLD[3], GLOW);
+    b.rect(x + 4 + i * 9, y + 18, 2, 2, 0xfff6ea, GLOW).px(x + 5 + i * 9, y + 19, 0xc8b0e0, GLOW);
+  }
+  b.rect(x, y + 21, W, 2, 0x6a3a7c, GLOW);
+};
+
+/** They all agree, which is worth something. */
+const clocks: Goods = (b, x, y) => {
+  back(b, x, y, 0x7a5238);
+  const dial = (cx: number, cy: number, r: number, c: number): void => {
+    b.oval(x + cx, y + cy, r, r, c, GLOW).oval(x + cx, y + cy, r - 1, r - 1, 0xfff6e2, GLOW);
+    b.vline(x + Math.floor(cx), y + Math.floor(cy) - 2, 3, NIGHT, GLOW).px(x + Math.floor(cx) + 1, y + Math.floor(cy), NIGHT, GLOW);
+  };
+  dial(5, 6, 4, 0xe0b34a);
+  dial(15, 5, 3.4, 0xc8443c);
+  dial(23.5, 6.5, 4, 0x3f7f80);
+  shelf(b, x, y + 12, W);
+  b.rect(x + 3, y + 14, 6, 8, 0x9a5a34, GLOW);
+  dial(6, 16.6, 2.6, 0xe0b34a);
+  bust(b, x + 18, y + 21, 13, { shirt: 0x3f7f80, hair: 0x8a8494, glasses: true, beard: true });
+  b.rect(x, y + 21, W, 2, 0x5e3230, GLOW);
+};
+
+/** Woks by size, bowls by colour. */
+const woks: Goods = (b, x, y) => {
+  back(b, x, y, 0xb0643c);
+  b.hline(x, y + 2, W, 0x5a3438, GLOW);
+  for (const [cx, r] of [[6, 5], [17, 4], [25, 2.6]] as const) b.vline(x + Math.floor(cx), y + 2, 2, 0x5a3438, GLOW).oval(x + cx, y + 4 + r, r, r, 0x3a3a58, GLOW).oval(x + cx - 0.6, y + 3.4 + r, r - 1.4, r - 1.4, 0x6a6a8a, GLOW).px(x + cx - r / 2, y + 3 + r / 2, 0xd0d0e0, GLOW);
+  shelf(b, x, y + 14, W);
+  for (let i = 0; i < 4; i++) b.rect(x + 1 + i * 7, y + 17, 6, 3, [0xd8483c, 0x4fa0b0, 0xf0c050, 0x58a878][i]!, GLOW).hline(x + 1 + i * 7, y + 17, 6, 0xfff6e2, GLOW).hline(x + 2 + i * 7, y + 20, 4, NIGHT, GLOW);
+  b.rect(x, y + 21, W, 2, 0x5e3230, GLOW);
+};
+
+/** Blue on white, up to vases in which one could hide. */
+const vases: Goods = (b, x, y) => {
+  back(b, x, y, 0x8a3f4c);
+  const VASE = ['..ww..', '..bb..', '.wwww.', 'wwwwwg', 'bwwbwg', 'wbbwbg', 'wwwwgg', '.wwgg.', '..bb..'];
+  const key = { w: 0xfff6ea, b: 0x3a6cc8, g: 0xc8c0d8 };
+  for (const i of [1, 9, 20]) art(b, x + i, y + 2, VASE, key);
+  shelf(b, x, y + 11, W);
+  art(b, x + 2, y + 13, ['wwwwwwwww', '.wbwbwbg.', '..wwwgg..', '...bbb...'], key);
+  art(b, x + 13, y + 14, ['....w....', '.b.www.b.', '.bwwbwgbb', '..wwwgg..'], key);
+  art(b, x + 23, y + 13, ['wwww', 'wbbg', 'wwgg', '.bb.'], key);
+  shelf(b, x, y + 17, W);
+  b.rect(x, y + 19, W, 4, 0x6a2c3c, GLOW);
+  for (let i = 2; i < 27; i += 5) b.rect(x + i, y + 20, 3, 2, 0xfff6ea, GLOW).px(x + i + 1, y + 21, 0x3a6cc8, GLOW);
+};
+
+/** Shirts by the window, steam from the back. */
+const laundry: Goods = (b, x, y) => {
+  back(b, x, y, 0x4f8f98);
+  b.hline(x, y + 3, W, 0x2f5060, GLOW);
+  for (const [i, c] of [[1, 0xfff6e2], [8, 0xa8d8f0], [15, 0xffd8d0], [22, 0xfff6e2]] as const) art(b, x + i, y + 3, ['..k...', 'cc.cc.', 'ccccc.', '.cccd.', '.cccd.', '.cccd.', '.cccd.'], { k: NIGHT, c, d: mix(c, C.navy, 0.25) });
+  bust(b, x + 9, y + 21, 14, { shirt: 0xf0c050, hair: 0x2b2738, style: 'bun' });
+  b.rect(x, y + 19, W, 4, 0x2f5a68, GLOW).hline(x, y + 19, W, 0xd8f4f0, GLOW);
+  b.rect(x + 17, y + 16, 7, 3, 0xd8483c, GLOW).rect(x + 18, y + 14, 5, 1, NIGHT, GLOW);
+  for (const [i, j, k] of [[19, 12, 0], [21, 11, 1], [20, 10, 2], [22, 9, 3]] as const) b.px(x + i, y + j, 0xffffff, neon(16 + k));
+};
+
+/** Candied everything, in jars and by weight. */
+const sweets: Goods = (b, x, y) => {
+  back(b, x, y, 0xc85a6c);
+  for (const [row, n] of [[1, 0], [9, 2]] as const) for (let i = 0; i < 4; i++) {
+    const c = [0xffd868, 0x8ad070, 0xf0504a, 0xffa04a, 0xf4a0d0, 0xfff6e2][(i + n) % 6]!;
+    b.oval(x + 3.5 + i * 7, y + row + 3.6, 3, 3, 0xe8f4f0, GLOW).oval(x + 3.5 + i * 7, y + row + 4.2, 2.4, 2.2, c, GLOW).rect(x + 2 + i * 7, y + row, 3, 1, 0x8a2f34, GLOW).px(x + 2 + i * 7, y + row + 3, C.paper, GLOW);
+  }
+  shelf(b, x, y + 8, W);
+  shelf(b, x, y + 16, W);
+  for (let k = 0; k < 5; k++) b.vline(x + 3 + k * 5, y + 18, 5, 0xe8c07c, GLOW).rect(x + 2 + k * 5, y + 18, 3, 2, 0xf0504a, GLOW).px(x + 2 + k * 5, y + 18, 0xffb0a0, GLOW);
+};
+
 interface Shop { goods: Goods; text: string; ch?: Sign; paint: Ramp; board: number; ink: Tube }
 
 const RED_BOARD = 0x5c1f30;
@@ -176,6 +314,17 @@ export const SHOPS = {
   lanterns: { goods: lanterns, text: 'LANTERNS', paint: LACQUER, board: 0x3a1c44, ink: [0xff8a5a, 6] },
   noodles: { goods: noodles, text: 'NOODLES', paint: R.terracotta, board: BLUE_BOARD, ink: TUBE.cyan },
   bakery: { goods: bakery, text: 'BAKERY', paint: CREAM, board: 0x6a3040, ink: TUBE.gold },
+  fish: { goods: catchOfTheDay, text: 'FISH', paint: R.teal, board: BLUE_BOARD, ink: TUBE.cyan },
+  flowers: { goods: flowers, text: 'FLOWERS', paint: R.plum, board: 0x43204c, ink: TUBE.pink },
+  books: { goods: books, text: 'BOOKS', paint: R.wood, board: BLUE_BOARD, ink: TUBE.gold },
+  cookies: { goods: cookies, text: 'COOKIES', paint: R.terracotta, board: RED_BOARD, ink: TUBE.gold },
+  toys: { goods: toys, text: 'TOYS', paint: LACQUER, board: BLUE_BOARD, ink: TUBE.pink },
+  pearls: { goods: pearls, text: 'PEARLS', paint: R.plum, board: 0x241c4c, ink: [0xf4e8ff, 6] },
+  clocks: { goods: clocks, text: 'CLOCKS', paint: R.wood, board: GREEN_BOARD, ink: TUBE.gold },
+  woks: { goods: woks, text: 'KITCHEN', paint: JADE, board: RED_BOARD, ink: TUBE.gold },
+  vases: { goods: vases, text: 'PORCELAIN', paint: R.teal, board: BLUE_BOARD, ink: TUBE.cyan },
+  laundry: { goods: laundry, text: 'LAUNDRY', paint: R.teal, board: 0x173f4c, ink: TUBE.green },
+  sweets: { goods: sweets, text: 'SWEETS', paint: LACQUER, board: 0x5a1f44, ink: TUBE.pink },
 } as const satisfies Record<string, Shop>;
 export type ShopName = keyof typeof SHOPS;
 

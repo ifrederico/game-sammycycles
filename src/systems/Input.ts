@@ -59,6 +59,9 @@ const RIM = 14;
 
 /** Pixels a finger may wander and still mean the spot where it came down. */
 const STEADY = 10;
+/** From lifting a finger to setting it down again no longer than this, in ms, and no further apart, in pixels: the same thumb at the same work. */
+const NONSTOP = 900;
+const THUMB = 40;
 
 interface Motor {
   playEffect?(kind: 'dual-rumble', how: { duration: number; strongMagnitude: number; weakMagnitude: number }): Promise<unknown>;
@@ -99,6 +102,10 @@ export class Input {
   /** Set during a ride-out: the glass is there to steer. */
   street = false;
   readonly thumb = new Thumb();
+  /** The finger that came down last on a menu goes on doing what it did in the ride: it taps in the same place, and has never stopped. */
+  pumping = false;
+  /** That finger: where it tapped last, as shares of the picture, and when it was lifted, in ms. */
+  private readonly beat = { id: -1, x: 0, y: 0, at: -Infinity };
 
   /** For how many more steps each press counts, held or not, and which way the last one leaned. */
   private readonly quick = { dive: 0, lean: 0, boost: 0, way: 0 };
@@ -220,8 +227,9 @@ export class Input {
     h.turn = left !== this.any(FORWARD) ? (left ? -1 : 1) : this.padTurn;
     h.wheel = thumb.wheel || this.any(PULL) || this.padPull;
     h.swing = thumb.taps > 0;
+    h.since = thumb.since / 1000;
     h.boost = thumb.pushes > 0;
-    thumb.taps = thumb.pushes = 0;
+    thumb.taps = thumb.pushes = thumb.since = 0;
   }
 
   /** While one button of a mouse is down, a browser reports the other one as a movement. */
@@ -242,6 +250,10 @@ export class Input {
     this.touch = e.pointerType !== 'mouse';
     this.events.wake();
     const [x, y] = this.at(e);
+    const { beat, el } = this;
+    this.pumping = this.menus && e.timeStamp - beat.at < NONSTOP && Math.hypot((x - beat.x) * el.clientWidth, (y - beat.y) * el.clientHeight) < THUMB;
+    if (!this.menus || this.pumping) Object.assign(beat, { id: e.pointerId, x, y, at: e.timeStamp });
+    else beat.id = -1;
     const z = this.zoneAt(x, y);
     if (z?.id === 'pause') {
       this.events.press('pause', 'key');
@@ -341,6 +353,7 @@ export class Input {
   private readonly onUp = (e: PointerEvent): void => {
     this.mouse(e);
     if (e.type === 'pointerup') this.events.wake();
+    if (e.pointerId === this.beat.id) this.beat.at = e.timeStamp;
     // The last bit of its way may only come with the lift.
     if (e.type === 'pointerup' && e.pointerType !== 'mouse') this.thumb.move(e.pointerId, e.clientX, e.clientY, e.timeStamp);
     this.thumb.up(e.pointerId, e.timeStamp, e.type === 'pointerup');

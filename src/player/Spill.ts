@@ -5,6 +5,8 @@ import { COM, type SammyPose } from './SammyArt.ts';
 
 /** Seconds from sitting on the road until he is back in the saddle. */
 const MOUNT = 0.32;
+/** … and out of a hole, for which he is in the air without it. */
+const FLUNG = 0.15;
 /** Seconds in which his body goes over from a flip into the fall, and how he lies when he goes over the bars. */
 const SWINGS = 0.13;
 const FACE_DOWN = 1.2;
@@ -41,6 +43,8 @@ export class Spill {
   /** 1 while he is down, and on its way to 0 while he climbs back on. */
   on = 0;
   private up = false;
+  /** He comes out of a hole. */
+  private flung = false;
   private time = 0;
   private hipX = 0;
   private hipY = 0;
@@ -72,7 +76,7 @@ export class Spill {
     const c = Math.cos(a);
     const s = Math.sin(a);
     this.on = 1;
-    this.up = false;
+    this.up = this.flung = false;
     this.time = this.loose = this.stretch = 0;
     this.hipX = p.hipX * c - (p.hipY - COM) * s;
     this.hipY = COM + p.hipX * s + (p.hipY - COM) * c;
@@ -84,6 +88,20 @@ export class Spill {
     this.limbs[1] = [10, 8];
     this.limbs[2] = [8, -8];
     this.limbs[3] = [8, -8];
+  }
+
+  /** Shot out of a hole: arms and legs in the air, and the bicycle below him with its nose up. It has caught him before they are back on the road. */
+  launch(): void {
+    this.on = 1 + FLUNG / MOUNT;
+    this.up = this.flung = true;
+    this.loose = 1;
+    [this.hipX, this.hipY, this.lean, this.look] = [-3, 21, 0.1, 0.25];
+    [this.stretch, this.turn, this.sammyX, this.sammyY] = [1.5, 0.35, 3, -15];
+    [this.bikeX, this.bikeY, this.bikeAngle] = [-3, 5, 1.15];
+    this.limbs[0] = [9, 9];
+    this.limbs[1] = [-7, 11];
+    this.limbs[2] = [9, -9];
+    this.limbs[3] = [-8, -9];
   }
 
   /** Up again, and over to the bicycle. */
@@ -159,11 +177,14 @@ export class Spill {
     }
     const k = smoothstep(0, 1, this.on);
     this.show(p, k);
+    // Whee, and then: there it is.
+    if (this.flung && this.on > 0.5) p.mood = 3;
     // From upside down the bicycle goes on turning the way it fell.
     const left = wrapAngle(this.bikeAngle - ride.angle);
     p.angle = ride.angle + (left < -2 ? left + TAU : left) * k;
     p.gap = 0;
-    p.hold = k;
+    // Shot out of a hole he has no road under him to lie on.
+    p.hold = this.flung ? 0 : k;
   }
 
   get climbing(): boolean {

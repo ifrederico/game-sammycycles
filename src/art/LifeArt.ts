@@ -7,6 +7,7 @@ import { drawBirds } from './animals/Birds.ts';
 import { drawFourlegs } from './animals/Fourlegs.ts';
 import { drawCommuters } from './people/Commuters.ts';
 import { drawParkLife } from './people/ParkLife.ts';
+import { drawFinder } from './people/Finder.ts';
 import { drawRiders } from './people/Riders.ts';
 import { drawStrollers } from './people/Strollers.ts';
 import { clamp } from '../utils/Math.ts';
@@ -275,6 +276,8 @@ const drawIcons = (atlas: Atlas): void => {
   atlas.add('icon-bolt', centred(shadowed(bolt), bolt), 0, 0);
   // Sammy's own helmet from the side, red stripe and all. A lost one is an empty outline, crossed out.
   atlas.add('icon-helmet', shadowed(flat(['...nnnnnn', '.nn###RRRnn', '.n#####RRR#n', 'n#v##v##RRR#n', 'n########RR#n', 'n########RR#n', 'nssssssssRRsn', 'nnnnnnnnnnnnn', '.nn'], { R: C.red, v: 0xb9a98f })), 0, 0);
+  // The one he can win back: small, at the end of a row of pips.
+  atlas.add('icon-mend', shadowed(flat(['..nnnnn', '.n##RRnn', 'n###RRR#n', 'n#v##RR#n', 'nsssssRsn', 'nnnnnnnnn', '.nn'], { R: C.red, v: 0xb9a98f })), 0, 0);
   atlas.add('icon-helmet-off', shadowed(flat(['...oooooo', '.ooddddddoo', '.odXdddddXdo', 'oddXXdddXXddo', 'oddddXXXddddo', 'oddddXXXddddo', 'oddXXdddXXddo', 'ooooooooooooo', '.oo'], { o: 0x7f8bb0, d: 0x1b2442, X: C.red })), 0, 0);
 };
 
@@ -304,7 +307,7 @@ const drawKeys = (atlas: Atlas): void => {
 
 /** One after the other, so that the loading screen can move in between. */
 export const LIFE: readonly ((atlas: Atlas) => void)[] = [
-  drawCommuters, drawStrollers, drawRiders, drawParkLife, drawBirds, drawFourlegs, drawPickups, drawEffects, drawIcons, drawKeys,
+  drawCommuters, drawStrollers, drawFinder, drawRiders, drawParkLife, drawBirds, drawFourlegs, drawPickups, drawEffects, drawIcons, drawKeys,
 ];
 
 export const drawLife = (atlas: Atlas): void => {

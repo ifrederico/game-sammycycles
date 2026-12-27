@@ -13,7 +13,7 @@ const HONEY = [0xe3a877, 0xb97c57, 0xdf8566] as const;
 const NIGHT: Ramp = [0x1c1a3c, 0x2a2450, 0x3a3268, 0x5a4c8a, 0x8a78b4];
 
 /** A sign that shines from inside: board, border and one word. */
-const lightbox = (b: Bitmap, x: number, y: number, w: number, text: string, face: number, ink: number, rim: number): void => {
+export const lightbox = (b: Bitmap, x: number, y: number, w: number, text: string, face: number, ink: number, rim: number): void => {
   b.rect(x, y, w, 13, rim).hline(x, y, w, mix(rim, C.paper, 0.45)).rect(x + 1, y + 1, w - 2, 11, mix(face, 0xc8643c, 0.16), MAT.glow);
   b.hline(x + 1, y + 1, w - 2, mix(face, C.paper, 0.3), MAT.glow);
   // The letters do not shine, or the word drowns in its own light.
@@ -64,7 +64,7 @@ const panaderia: Draw = (b) => {
   b.rect(2 + Math.floor((68 - textWidth(BIG, 'PANADERIA')) / 2) + textWidth(BIG, 'PANADER') + 2, 3, 2, 1, 0x812150);
 };
 
-const fruit = (b: Bitmap, x: number, y: number, w: number, c: number, r = 1.8): void => {
+export const fruit = (b: Bitmap, x: number, y: number, w: number, c: number, r = 1.8): void => {
   for (let j = 0; j < 3; j++) for (let i = 0; i < (w - 1) / (r * 2); i++) {
     const cx = x + r + i * r * 2 + (j % 2) * r;
     if (cx + r <= x + w + 1) b.oval(cx, y + j * 2, r, r, j === 0 ? mix(c, C.paper, 0.18) : c).px(cx - 0.6, y + j * 2 - 1, mix(c, C.paper, 0.6));

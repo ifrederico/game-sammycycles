@@ -3,6 +3,7 @@ import { Bitmap } from '../art/Bitmap.ts';
 import { INK } from '../art/Figure.ts';
 import { drawArms } from './ArmArt.ts';
 import { drawAvenue } from './AvenueArt.ts';
+import { drawFaces } from './FaceArt.ts';
 
 /** The light over the avenue, red, as large as it is when somebody has nothing else to look at. */
 const redLight = (): Bitmap => {
@@ -24,6 +25,7 @@ const redLight = (): Bitmap => {
 /** What the interface needs of the ride-out before its own sheet is there. */
 export const drawRideOutUi = (atlas: Atlas): void => {
   drawArms(atlas);
+  drawFaces(atlas);
   atlas.add('rideout-red', redLight(), 23, 1);
   drawAvenue(atlas);
 };

@@ -1,0 +1,172 @@
+--- a/src/game/Game.ts
++++ b/src/game/Game.ts
+@@ -372,8 +372,8 @@
+     });
+   }
+ 
+-  moor(free: number): void {
+-    this.outing.moor(free);
++  moor(left: number, above: number): void {
++    this.outing.moor(left, above);
+   }
+ 
+   /** Same ride once more. From key press to pedals in under a third of a second. */
+--- a/src/game/Outing.ts
++++ b/src/game/Outing.ts
+@@ -155,9 +155,9 @@
+     host.announce(`Ride out, evening ${n}. Harlem, twelve riders, a red light. ${whoGoesOn(ride.evening).toLowerCase()}.`);
+   }
+ 
+-  /** The result is up and leaves this share of the picture free, above it or to its left. The street moves there. */
+-  moor(free: number): void {
+-    this.view!.free = free;
++  /** The result is up and leaves these shares of the picture free, to its left and above it. The street moves there. */
++  moor(left: number, above: number): void {
++    this.view!.moor(left, above);
+   }
+ 
+   end(): void {
+--- a/src/rideout/RideOut.ts
++++ b/src/rideout/RideOut.ts
+@@ -1,5 +1,5 @@
+ import { approach, clamp, clamp01, damp, lerp, smoothstep } from '../utils/Math.ts';
+-import { cameraOf, RIDERS, type Car, type Happening, type Phase, type Rider, type RiderId, type Scene, type SectionId, type Shot, type Thing, type WeaponId } from './Contract.ts';
++import { BACK, cameraOf, RIDERS, type Car, type Happening, type Phase, type Rider, type RiderId, type Scene, type SectionId, type Shot, type Thing, type WeaponId } from './Contract.ts';
+ import { Body, GRAVITY, type Swerve } from './Body.ts';
+ import { HALF, RideCourse, inTheWay, nearest, over, solid } from './Course.ts';
+ import { evening, heat, type Evening } from './Evening.ts';
+@@ -46,6 +46,8 @@
+ 
+ /** Metres between the kerb and the middle of the bicycle. */
+ const EDGE = 0.42;
++/** Metres to either side of Sammy that the crew needs at the river to leave him free, behind him when he has won, and in front of him. */
++const SPREADS = { won: 2.6, lost: 2.1 } as const;
+ /** Half as wide and half as long as a rider is for everything he can run into. */
+ const BODY_W = 0.32;
+ const BODY_L = 0.85;
+@@ -403,6 +405,10 @@
+   rolled = 0;
+   /** Metres to either side of Sammy that the picture shows. Only for the end: nothing that counts depends on it. */
+   frame = 4;
++  /** And in how many they find their places there: beside a wide board in a narrow window some of them are half behind it rather than all of them in front of him. */
++  get spread(): number {
++    return Math.max(this.frame, cameraOf(this).back > BACK ? SPREADS.won : SPREADS.lost);
++  }
+   /** What there is to tell about it afterwards. */
+   readonly tally = { knocked: 0, hits: 0, falls: 0, boosts: 0, blocks: 0, wheel: 0, longestWheel: 0, longestJump: 0, topSpeed: 0, steals: 0, seconds: 0, passed: 0, held: [] as WeaponId[] };
+   listener: (h: Happening) => void = () => {};
+@@ -629,7 +635,7 @@
+     if (!sammy.down) this.usual = damp(this.usual, clamp(sammy.v, SLOWEST * cruise, 1.2 * cruise), 0.4, dt);
+     this.strung = 1 + clamp01((cruise * this.t - 80 - sammy.z) / 400) * 3;
+     this.dull += dt;
+-    if (this.home) for (let i = 0; i < minds.length; i++) for (let j = 0; j < i; j++) minds[i]!.trade(minds[j]!, this.frame, cameraOf(this).back);
++    if (this.home) for (let i = 0; i < minds.length; i++) for (let j = 0; j < i; j++) minds[i]!.trade(minds[j]!, this.spread, cameraOf(this).back);
+     if (this.phase !== 'ride') return;
+     this.shoulders(dt);
+     // Not while he is up on one wheel: then they had better come up with him.
+--- a/src/rideout/Rivals.ts
++++ b/src/rideout/Rivals.ts
+@@ -768,7 +768,7 @@
+ 
+     // Behind the line they spread as far as the picture shows them, and it shows less of the street the nearer they are.
+     const eye = cameraOf(ride).back;
+-    if (ride.home) to = clamp(this.spot[0] * Math.min(ride.frame - OWN, eye > BACK ? WEDGE : TOGETHER) * (1 + clamp(dz, Math.min(-BACK * 0.3, this.spot[1]), this.spot[1]) / eye), -half, half);
++    if (ride.home) to = clamp(this.spot[0] * Math.min(ride.spread - OWN, eye > BACK ? WEDGE : TOGETHER) * (1 + clamp(dz, Math.min(-BACK * 0.3, this.spot[1]), this.spot[1]) / eye), -half, half);
+     // The kids never miss a ramp, unless they would not get there in time.
+     let flies = body.y > 0;
+     if (who.up > 0.5 && !reels) {
+@@ -792,7 +792,7 @@
+       if (Math.abs(dx) < (dz < -2.6 ? 1.2 : 1) && dz < LEVEL_UP) most = Math.min(most, sammy.v - Math.max((dz + 4.4) * 0.8, dz < -2.6 ? -Infinity : 3));
+     }
+     // Behind the line nobody is pushed out of the picture by whoever stands next to him. Only whoever still has to get past somebody there may go round him.
+-    const edge = ride.home && (dz > 0 || eye > BACK) && this.spot[1] - dz < THERE ? Math.min(half, (ride.frame - SLIM) * (1 + dz / eye)) : half;
++    const edge = ride.home && (dz > 0 || eye > BACK) && this.spot[1] - dz < THERE ? Math.min(half, (ride.spread - SLIM) * (1 + dz / eye)) : half;
+     to = clamp(to, -edge, edge);
+     // Around whatever is in the way, or behind it. With a newspaper in his face he sees none of it. And who has reached his row behind the line rides as fast as all of
+     // them: whoever is in front there is in nobody's way.
+--- a/src/rideout/view/StreetView.ts
++++ b/src/rideout/view/StreetView.ts
+@@ -81,8 +81,8 @@
+   tyre = 0;
+   /** 0 = the camera never shakes. */
+   shakeScale = 1;
+-  /** The share of the picture that the board with the result leaves free, above it or to its left: sun, river and riders move there. */
+-  free = 1;
++  /** The shares of the picture that the board with the result leaves free, to its left and above it: sun, river and riders move there. */
++  private readonly free = { left: 1, above: 1 };
+   /** Metres to either side of Sammy that can be seen beside that board. */
+   half = 4;
+ 
+@@ -124,7 +124,7 @@
+   /** Metres the camera sinks: in bends, and when he lands. */
+   private dip = 0;
+   /** The same share, a moment later: the picture takes its time. */
+-  private open = 1;
++  private readonly open = { left: 1, above: 1 };
+   private clock = 0;
+   /** Metres of road that pass while the shutter is open, eased. */
+   private shutter = 0;
+@@ -176,7 +176,8 @@
+     this.x = scene.sammy.x * FOLLOW;
+     this.ground = lens.rise(scene.sammy.z);
+     this.lift = this.trauma = this.dip = this.shaded = this.shutter = this.knock = this.knockV = 0;
+-    this.free = this.open = 1;
++    this.moor(1, 1);
++    Object.assign(this.open, this.free);
+     this.gets = this.looks = this.aside = 0;
+     this.struck = null;
+     this.movers.reset();
+@@ -186,6 +187,11 @@
+     scene.course.sections.forEach((s, i) => {
+       for (const f of this.far[i]!) f.turn = lens.heading(i === 3 ? s.to : (s.from + s.to) / 2);
+     });
++  }
++
++  moor(left: number, above: number): void {
++    this.free.left = left;
++    this.free.above = above;
+   }
+ 
+   private shake(k: number): void {
+@@ -320,11 +326,11 @@
+     this.trauma = Math.max(0, this.trauma - wall * 1.9);
+     const t = this.trauma * this.trauma * this.shakeScale;
+ 
+-    this.stage.wide = r.viewW > r.viewH;
+-    // The board hangs at the bottom of a tall picture and on the right of a wide one.
+-    this.open = damp(this.open, this.free, 4, dt);
+-    const up = this.stage.wide ? 0 : Math.min(HIGHEST, UPWARDS * (1 - this.open));
+-    const middle = Math.round(r.viewW * 0.5 * (this.stage.wide ? this.open : 1));
++    this.stage.wide = r.viewW >= r.viewH;
++    this.open.left = damp(this.open.left, this.free.left, 4, dt);
++    this.open.above = damp(this.open.above, this.free.above, 4, dt);
++    const up = Math.min(HIGHEST, UPWARDS * (1 - this.open.above));
++    const middle = Math.round(r.viewW * 0.5 * this.open.left);
+     this.half = middle / px;
+     this.horizon = Math.round(r.viewH * (lerp(0.42, WON.horizon, this.away) - up));
+     const wheels = Math.round(r.viewH * (lerp(0.88 - 0.1 * r.tall, WON.wheels - 0.07 * r.tall, this.away) - up));
+--- a/src/ui/AtTheRiver.ts
++++ b/src/ui/AtTheRiver.ts
+@@ -179,7 +179,8 @@
+     const home = sidePlate(ui, 236, 117 + told + (goal ? 22 : 0) + (why ? 11 : 0));
+     // On a tall phone it hangs at the bottom: the sun, the river and the others are the best there is to see, and the picture has moved up.
+     if (ui.portrait) home.y = Math.round(ui.h - ui.inset.b - 8 - home.h);
+-    this.shell.moor(ui.portrait ? home.y / ui.h : home.x / ui.w);
++    if (ui.portrait) this.shell.moor(1, home.y / ui.h);
++    else this.shell.moor(home.x / ui.w, 1);
+     const { x, y, w, h } = rollIn(ui, home, t);
+     ui.plate(x, y, w, h);
+     const bullet = modeBullet('rideout');
+--- a/src/ui/Screen.ts
++++ b/src/ui/Screen.ts
+@@ -32,8 +32,8 @@
+   readonly tour: RideOut | null;
+   /** Off to the red light. */
+   rideOut(): void;
+-  /** The result of a ride-out leaves this share of the picture free, above it or to its left. */
+-  moor(free: number): void;
++  /** The result of a ride-out leaves these shares of the picture free, to its left and above it. Only the board knows where it hangs. */
++  moor(left: number, above: number): void;
+   play(mode: ModeId, more?: Partial<RideSetup>): void;
+   again(): void;
+   resume(): void;

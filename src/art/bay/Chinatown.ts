@@ -1,5 +1,6 @@
 import type { Bitmap } from '../Bitmap.ts';
 import { HOUSES, walkup } from './chinatown/Houses.ts';
+import { NEIGHBORS } from './chinatown/Neighbors.ts';
 import { drawSights } from './chinatown/Sights.ts';
 import { drawStreetThings, FARS, LOTS, MIDS } from './chinatown/Street.ts';
 import { GLOW, lantern, NIGHT, roof, TILE, TUBE } from './chinatown/Tools.ts';
@@ -20,12 +21,12 @@ const card = (b: Bitmap): void => {
 };
 
 export const CHINATOWN: Pack = {
-  houses: HOUSES,
+  houses: { ...HOUSES, ...NEIGHBORS },
   fronts: { 'ct-walkup': walkup },
   lots: LOTS,
   mids: MIDS,
   fars: FARS,
-  theme: { styles: ['ct-walkup'], shops: [], lots: Object.keys(LOTS), roofs: ['roof-vent-1', 'roof-garden', 'roof-chimney'], houses: Object.keys(HOUSES), whole: 0.94, gaps: 0.03, open: 0.12 },
+  theme: { styles: ['ct-walkup'], shops: [], lots: Object.keys(LOTS), roofs: ['roof-vent-1', 'roof-garden', 'roof-chimney'], houses: [...Object.keys(HOUSES), ...Object.keys(NEIGHBORS)], turns: true, gaps: 0.03, open: 0.05 },
   backdrop: { mid: Object.keys(MIDS), midProps: [], midFloors: [3, 7], far: Object.keys(FARS), farFloors: [5, 12], farStrip: null, sky: 'sky-night' },
   card,
   draw(atlas) {

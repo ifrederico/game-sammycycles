@@ -185,12 +185,14 @@ export const face = (b: Bitmap, x: number, y: number, f: Features, k: Skin, mood
 // ---------------------------------------------------------------------------------------------- bodies
 
 export interface Frame {
-  readonly kind: 'walk' | 'run' | 'idle' | 'cheer' | 'act';
+  readonly kind: 'walk' | 'run' | 'idle' | 'cheer' | 'gasp' | 'act';
   readonly n: number;
 }
 export const WALK_FRAMES = 8;
 export const IDLE_FRAMES = 6;
 export const CHEER_FRAMES = 4;
+/** Out of the way with both hands in the air, and then both hands on the head. */
+export const GASP_FRAMES = 2;
 
 /** A hand relative to its shoulder, in pixels, y down. */
 export type Reach = readonly [x: number, y: number];
@@ -335,6 +337,7 @@ const arm = (b: Bitmap, sx: number, sy: number, to: Reach, o: Look, near: boolea
 
 /** Hands up on both sides of the head, where they can be seen. */
 const CHEER: readonly (readonly [near: Reach, far: Reach])[] = [[[-7.4, -4], [7.4, -4.6]], [[-6.4, -6.2], [6.8, -6.8]], [[-5.8, -7], [6.4, -7.4]], [[-6.8, -5.4], [7, -6]]];
+const GASP: readonly (readonly [near: Reach, far: Reach])[] = [[[-8, -2.6], [8.2, -3.4]], [[-4.4, -6.6], [5.2, -7.2]]];
 
 /** One frame of one person, facing right, standing on `SOLE` in the middle of a FW x FH canvas. */
 export const person = (o: Look, f: Frame): Bitmap => {
@@ -359,7 +362,7 @@ export const person = (o: Look, f: Frame): Bitmap => {
 
   const swing = moving ? Math.cos(t * Math.PI * 2) : 0;
   const usual = (near: boolean): Reach => {
-    if (f.kind === 'cheer') return CHEER[f.n % 4]![near ? 0 : 1];
+    if (f.kind === 'cheer' || f.kind === 'gasp') return (f.kind === 'gasp' ? GASP : CHEER)[f.n]![near ? 0 : 1];
     const k = near ? -swing : swing;
     return [k * 4.2 + 0.4, 7.4 - Math.abs(k) * 1.1];
   };
@@ -377,7 +380,7 @@ export const person = (o: Look, f: Frame): Bitmap => {
 
   o.behind?.(b, spot);
   if (farTo) arm(b, ax, sy, farTo, o, false);
-  const stand = o.feet?.(f) ?? [-1.6, 2.2];
+  const stand = f.kind === 'gasp' && !f.n ? [-3.4, 4] : o.feet?.(f) ?? [-1.6, 2.2];
   const n = moving ? foot(t, step, 2.6) : { x: stand[0], y: hop, shoe: 'flat' as const };
   const a = moving ? foot(t + 0.5, step, 2.6) : { x: stand[1], y: hop, shoe: 'flat' as const };
   legs(b, o.legs, cx + 1.4, hip + 0.8, cx + 0.6 + a.x, a.y, a.shoe, false, len);
@@ -387,7 +390,7 @@ export const person = (o: Look, f: Frame): Bitmap => {
   if (o.hem) b.art(x, hip, o.hem[moving && f.n % 4 !== 1 && f.n % 4 !== 2 ? 1 : 0], key);
   o.middle?.(b, spot);
   b.art(headX, headY, o.head, key);
-  const mood: Mood = beat.mood ?? (f.kind === 'cheer' ? 'joy' : f.kind === 'idle' ? (['calm', 'calm', 'aside', 'aside', 'calm', 'blink'] as const)[f.n % 6]! : 'calm');
+  const mood: Mood = f.kind === 'gasp' ? 'oh' : beat.mood ?? (f.kind === 'cheer' ? 'joy' : f.kind === 'idle' ? (['calm', 'calm', 'aside', 'aside', 'calm', 'blink'] as const)[f.n % 6]! : 'calm');
   if (!o.shades) face(b, headX, headY, o.face, o.skin, mood);
   if (nearTo) arm(b, nx, sy, nearTo, o, true);
   o.front?.(b, spot);
@@ -396,9 +399,10 @@ export const person = (o: Look, f: Frame): Bitmap => {
   return b;
 };
 
-/** Walking, standing about and cheering: what everybody on the pavement can do. */
+/** Walking, standing about, cheering and getting a fright: what everybody on the pavement can do. */
 export const pedestrian = (atlas: Atlas, name: string, look: Look): void => {
   family(atlas, `${name}-walk`, { frames: WALK_FRAMES, fps: 8, stride: strideOf(look.step) }, (n) => person(look, { kind: 'walk', n }));
   family(atlas, `${name}-idle`, { frames: IDLE_FRAMES, fps: 2 }, (n) => person(look, { kind: 'idle', n }));
+  family(atlas, `${name}-gasp`, { frames: GASP_FRAMES, fps: 1 }, (n) => person(look, { kind: 'gasp', n }));
   family(atlas, `${name}-cheer`, { frames: CHEER_FRAMES, fps: 9 }, (n) => person(look, { kind: 'cheer', n }));
 };

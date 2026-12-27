@@ -117,11 +117,22 @@ const distance = (v: View): void => {
 
 /** Who is out on the hills: a coyote on the crest, a hawk going round and round above it. */
 const LIFE: readonly (readonly ['coyote' | 'hawk', number])[] = [['hawk', 215], ['coyote', 385], ['hawk', 560]];
+/** Pixels over which the ridge comes up behind the last houses. */
+const RISE = 150;
 const hills = (v: View): void => {
   // The deepest valleys look under the ridge. There the grass simply goes on.
-  const x0 = Math.max(0, v.X(start(v) + 150));
-  const x1 = Math.min(v.width + 4, v.X(end(v) - 150));
-  if (x1 > x0) v.b.pen().fog(v.fog + 0.05).ink(0xc99a53).rect(x0, v.Y(0), x1 - x0, v.r.viewH);
+  const [from, to] = [start(v), end(v)];
+  const x0 = Math.max(0, v.X(from + RISE));
+  const x1 = Math.min(v.width + 4, v.X(to - RISE));
+  v.b.pen().fog(v.fog + 0.05).ink(0xc99a53);
+  if (x1 > x0) v.b.rect(x0, v.Y(0), x1 - x0, v.r.viewH);
+  // At both ends the ridge has not come up yet, or is on its way down (`Buildings.drawStrip`), and the grass begins at its lower edge.
+  const { h } = v.s('tp-ridge');
+  for (let k = 0; k < 20; k++) {
+    const inside = k * 8 - 8;
+    const low = v.Y(0) + h - Math.round(h * smoothstep(-10, RISE, inside));
+    for (const x of [from + inside, to - inside - 8]) if (Number.isFinite(x)) v.b.rect(v.X(Math.round(x)), low, 8, v.r.viewH);
+  }
   v.sights(LIFE, 60, (what, x) => {
     if (what === 'coyote') {
       // It keeps its eyes on him: once he has gone by, it looks the other way.
@@ -233,13 +244,13 @@ export const TWIN_PEAKS: Place = {
     name: 'GOLDEN HOUR',
     sky: [0x5d8fb8, 0x8fb0b9, 0xd3c6a2, 0xf4bd7c, 0xffd896],
     light: [1.1, 0.95, 0.81], lift: [0.03, 0.014, 0.018], haze: 0xf2c193, fog: [0.34, 0.2, 0.1, 0.03],
-    sun: [0.05, 0.74, 17, 1], sunColor: 0xfff4cc, halo: 0xffdb8c, moon: [0.2, 0.2, 8, 0], stars: 0,
+    sun: [0.52, 0.74, 17, 1], sunColor: 0xfff4cc, halo: 0xffdb8c, moon: [0.2, 0.2, 8, 0], stars: 0,
     windows: 0.32, neon: 0.3, lamps: 0.16, water: 0x6d7f7c, glint: 0xfff0b8, sparkle: 0.9,
     cloud: [1.06, 0.92, 0.76], clouds: 0.4, hero: [1.08, 1.0, 0.88], rim: [0.1, 0.06, 0], night: 0, ground: [84, -40, -100],
   },
   line: 0xd98a3d, arrival: 'GOLDEN HOUR',
   weather: { clear: 6, wind: 5, fog: 3 },
   strewn: { leaves: 0.2, scraps: 0, leaf: [0xe0b34a, 0xf0d890], scrap: PAPER },
-  cars: ['ride-woody', 'ride-camper', 'ride-bug'],
+  cars: ['ride-woody', 'ride-camper-c', 'ride-bug'],
   scenery: { sky: plain, far: distance, back, mid: hills, street: verge, road: lookouts },
 };

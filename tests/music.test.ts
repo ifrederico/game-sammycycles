@@ -116,7 +116,7 @@ describe('playing along with the song', () => {
 
   it('is simply silent where there is no sound', () => {
     const audio = new Audio({ ...DEFAULT_SETTINGS });
-    const ride: RideSound = { riding: true, speed: 20, danger: 0, grounded: true, alone: false, push: 1, crank: 0, air: 0, boosting: false, multiplier: 1, under: false, rain: 0, paused: false, energy: 1, x: 0, height: 0, vy: 0, airTime: 0, surface: 'street', wet: 0, snow: 0 };
+    const ride: RideSound = { riding: true, speed: 20, danger: 0, grounded: true, alone: false, push: 1, crank: 0, air: 0, boosting: false, multiplier: 1, under: false, rain: 0, paused: false, energy: 1, x: 0, height: 0, vy: 0, airTime: 0, feat: false, ahead: Infinity, surface: 'street', wet: 0, snow: 0 };
     expect(() => {
       // Before the first key, and where the browser has no audio at all.
       for (let i = 0; i < 2; i++) {

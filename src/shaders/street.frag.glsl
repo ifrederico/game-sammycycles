@@ -9,10 +9,17 @@ uniform vec3 uFog;
 uniform vec4 uGlare;       // the low sun on the road: column, strength, half width at the bottom, first row
 uniform vec3 uGlareColor;
 uniform vec4 uDisc;        // the sun at the end of the street: column, row, radius, 1 = there is one
-uniform vec4 uLight;       // shade of the houses, of trees, metre where the river begins, how wet the road shines
+uniform vec4 uLight;       // shade of the houses, of trees, metre where the river begins, how much the signs of the square glow
 uniform sampler2D uLamps;
 uniform float uTime;
 uniform float uShutter;       // metres of road that pass while the shutter is open
+uniform vec4 uRiver;          // the water at the end of the street: column under the sun, first row at the far shore, first row of the quay, how much of it one sees already
+uniform vec4 uWet;            // how much a wet road shows of what stands on it, row of the horizon, row of the road under Sammy
+uniform sampler2D uMirror;    // everybody and everything upside down from where it stands, half as high
+uniform sampler2D uSkyTex;
+uniform sampler2D uSammyTex;
+uniform vec2 uSammyAt;        // the top left of his canvas
+uniform float uSammySize;     // 1 = as large as he is drawn
 const float RIVER = 96.0;     // metres from the finish to the water, as in `Layout.ts`
 out vec4 outColor;
 
@@ -43,6 +50,18 @@ float cloudy(vec2 p) {
 float grain(float x, float z) {
   float k = hash2(floor(vec2(x * 5.0, z * 2.5)));
   return k > 0.965 ? 0.09 : k < 0.03 ? -0.08 : 0.0;
+}
+
+// How the road is worn, 0 to 1: long fine streaks the way everybody rides, with a little grit in them. It lies in the asphalt and passes with it, drawn out by
+// what goes by while the shutter is open; far away it runs into one even tone. All that shines on the road is broken by it.
+float worn(float x, float z, float run, float w) {
+  float fine = smoothstep(0.24, 0.07, w);
+  if (fine <= 0.0) return 0.5;
+  float from = z - run * 0.3;
+  float to = z + run * 0.3;
+  float streaks = 0.5 * (cloudy(vec2(x * 5.5, from * 0.75)) + cloudy(vec2(x * 5.5, to * 0.75)));
+  float grit = 0.5 * (cloudy(vec2(x * 13.0 + 40.0, from * 2.4)) + cloudy(vec2(x * 13.0 + 40.0, to * 2.4)));
+  return mix(0.5, clamp((0.62 * streaks + 0.38 * grit - 0.5) * 1.7 + 0.5, 0.0, 1.0), fine);
 }
 
 // Coins of sun: through every gap between the leaves falls a small round picture of it, all of them about as large. `thin`: how many gaps there are.
@@ -87,11 +106,146 @@ vec4 sun(vec2 p) {
   return vec4(mix(c, uFog, veil * 0.62), 1.0);
 }
 
+// What a perfectly smooth road would show at a point of the picture: the sky at the end of the street and whatever stands before it. `him`: Sammy, where he is.
+vec3 mirrored(vec2 p, out vec4 him) {
+  float up = uView.y - p.y;
+  vec4 m = texture(uMirror, vec2(p.x, up * floor(uView.y * 0.5) / uView.y) / vec2(textureSize(uMirror, 0)));
+  vec3 c = m.rgb + texture(uSkyTex, vec2(p.x, uView.y - max(1.0, 2.0 * uWet.y - p.y)) / vec2(textureSize(uSkyTex, 0))).rgb * (1.0 - m.a);
+  vec2 q = (vec2(p.x, 2.0 * uWet.z - p.y) - uSammyAt) / uSammySize;
+  vec2 size = vec2(textureSize(uSammyTex, 0));
+  him = vec4(0.0);
+  if (q.x < 0.0 || q.y < 0.0 || q.x >= size.x || q.y >= size.y) return c;
+  vec4 s = texelFetch(uSammyTex, ivec2(q), 0);
+  if (s.a > 0.5) him = vec4(s.rgb * uMul + uAdd, 1.0);
+  return c;
+}
+
+// Noise that lies in the road and is drawn out by what passes while the shutter is open.
+float passing(vec2 at, vec2 size, float run) {
+  return 0.5 * (cloudy(vec2(at.x, at.y - run * 0.3) * size) + cloudy(vec2(at.x, at.y + run * 0.3) * size));
+}
+
+// What years of traffic have left in one lane: cracks that somebody has filled with tar, manholes, and the marks of tyres that braked for a crossing. All of it runs
+// towards us, so it shows how fast one goes, and is so faint that nobody takes it for something to steer around. `at`: metres from the left edge of the lane, `to`: metres
+// to the crossing.
+float years(float at, float n, float z, float run, float w, float lane, float to) {
+  float k = 1.0;
+  for (int i = 0; i < 2; i++) {
+    float every = i == 0 ? 19.0 : 12.0;
+    float u = z / every + 0.37 * n;
+    float h = hash2(vec2(n + 31.0 * float(i), floor(u)));
+    if (h > 0.3) continue;
+    float mid = lane * (0.2 + fract(h * 74.0) * 0.6) + 0.55 * (cloudy(vec2(z * 0.45, h * 50.0)) - 0.5) + 0.12 * (cloudy(vec2(z * 2.1, h * 90.0)) - 0.5);
+    u = fract(u);
+    k *= 1.0 - 0.2 * smoothstep(0.0, 0.08, u) * smoothstep(1.0, 0.9, u) * within(at - mid, w, -0.022, 0.022);
+  }
+  float lot = floor(z / 18.0 + 0.41 * n);
+  float h = hash2(vec2(n + 77.0, lot));
+  if (h < 0.7) {
+    float dx = at - lane * (h < 0.35 ? 0.36 : 0.64);
+    float dz = z - (lot + 0.5 - 0.41 * n) * 18.0;
+    float tall = sqrt(max(0.0, 0.15 - dx * dx));
+    float core = sqrt(max(0.0, 0.10 - dx * dx));
+    if (tall > 0.0) k *= 1.0 - 0.32 * within(dz, run, -tall, tall) + 0.3 * within(dz, run, -core, core) * (0.7 + 0.3 * beat(at, w, 0.12, 0.06));
+  }
+  if (to > -19.0 && to < -7.0 && hash2(vec2(n, floor((z - to) * 0.1) + 5.0)) < 0.45) {
+    float off = at - lane * 0.5 - 0.02 * (to + 7.0) * (to + 7.0) * 0.12;
+    k *= 1.0 - 0.17 * smoothstep(-19.0, -12.0, to) * within(abs(off), w, 0.62, 0.76);
+  }
+  return k;
+}
+
+// Where water stands after the rain: shallow places as long as a bicycle and narrower than one, most of them along the gutters. `w`: metres per pixel.
+float stands(float x, float z, float half_, float w) {
+  float dip = 0.75 * cloudy(vec2(x * 1.1 + 5.0, z * 0.11)) + 0.25 * cloudy(vec2(x * 3.1, z * 0.4 + 9.0));
+  float need = mix(0.76, 0.56, smoothstep(half_ - 1.7, half_ - 0.3, abs(x)));
+  return clamp((dip - need) / max(0.012, 0.5 * w) + 0.5, 0.0, 1.0);
+}
+
+// Waves lie flat and close together at the far shore and get longer, thicker and rarer towards us. Each of them is a stroke of its own that drifts to the side by whole pixels and
+// slowly gets longer and shorter: nothing in the water is ever thrown anew, so nothing flickers. `p`: pixels from the column under the sun, rows from the far shore.
+struct Wave {
+  float middle;  // its own `p.x`
+  float chance;  // 0 to 1, for good
+  float across;  // where in it this pixel is, -1 to 1 from one end of its place to the other
+  float down;    // and from its upper edge to its lower one
+};
+Wave wave(vec2 p, float kind) {
+  const float FIRST = 1.7;
+  const float GROWS = 0.075;
+  float shift = kind * 0.37;
+  float n = floor(log(1.0 + GROWS * p.y / FIRST) / GROWS + shift);
+  float tall = FIRST * exp(GROWS * (n - shift));
+  float top = (tall - FIRST) / GROWS;
+  float wide = 11.0 + 0.75 * max(0.0, top);
+  float lane = hash1(n + 31.0 * kind);
+  float moved = floor(uTime * (0.7 + 0.06 * max(0.0, top)) * (0.6 + 0.8 * lane) + lane * 977.0);
+  float place = floor((p.x + moved) / wide);
+  Wave w;
+  w.middle = (place + 0.5) * wide - moved;
+  w.chance = hash2(vec2(place, n + 57.0 * kind));
+  w.across = (p.x - w.middle) / (0.5 * wide);
+  // No wave is quite straight, and the nearer it is the better one sees that.
+  float bent = floor(0.5 + 0.13 * tall * sin((p.x + moved) * 0.13 + lane * 60.0));
+  w.down = (p.y + 0.5 - top - 0.52 * tall + bent) / max(0.5, 0.25 * tall);
+  return w;
+}
+// 1 inside a stroke that fills `share` of its place, thin at both ends.
+float stroke(Wave w, float share) {
+  if (share < 0.2 || abs(w.down) >= 1.0) return 0.0;
+  float long_ = min(1.0, share) * (0.84 + 0.16 * sin(uTime * (0.4 + 0.5 * w.chance) + w.chance * 40.0));
+  float off = (fract(w.chance * 13.0) - 0.5) * 2.0 * (1.0 - long_);
+  return step(abs(w.across - off), long_ * (1.0 - 0.6 * abs(w.down)));
+}
+
+// What stands in the water hangs upside down in it, short, dark and torn by the waves: the sailing boat, the ferry and the posts of the two piers, where `Far.ts` has painted them.
+float hangs(vec2 p) {
+  float x = p.x + floor(1.3 * sin(p.y * 1.9 + uTime * 0.9) + 0.5);
+  float y = p.y;
+  float torn = step(-0.55, sin(y * 2.6 + uTime * 0.6));
+  float boat = step(3.0, y) * step(y, 13.0) * step(abs(x + 32.5), 8.0 - 0.6 * (y - 3.0));
+  float ferry = step(3.0, y) * step(y, 9.0) * step(abs(x - 48.0), y < 6.0 ? 14.0 : 10.0);
+  float at = x < 0.0 ? x + 210.0 : x - 78.0;
+  float pier = step(0.0, at) * step(at, x < 0.0 ? 130.0 : 150.0);
+  float post = step(mod(at - 3.0, 9.0), 1.5) * step(14.0, y) * step(y, 21.0);
+  float deck = step(21.0, y) * step(y, 23.0);
+  return max(max(boat, ferry), pier * max(0.6 * post, 0.4 * deck)) * torn + 0.4 * pier * step(7.0, y) * step(y, 13.0);
+}
+
+// The river: one water from the far shore to the quay. Far away it is as bright as the sky above it, towards us it shows the sky over our heads, which is darker and violet.
+vec3 river(vec2 p, ivec2 px, float quay) {
+  float near = clamp(p.y / 58.0, 0.0, 1.0);
+  float t = floor(near * 7.0 + clamp((bayer4(px) - 0.5) * 0.4 + 0.5, 0.0, 1.0)) / 7.0;
+  vec3 c = t < 0.35 ? mix(vec3(0.76, 0.42, 0.43), vec3(0.56, 0.30, 0.43), t / 0.35) : mix(vec3(0.56, 0.30, 0.43), vec3(0.30, 0.18, 0.38), (t - 0.35) / 0.65);
+  vec3 lit = mix(vec3(0.97, 0.57, 0.39), vec3(0.66, 0.33, 0.47), near);
+  Wave a = wave(p, 1.0);
+  Wave b = wave(p, 2.0);
+  Wave d = wave(p, 3.0);
+  Wave e = wave(p, 4.0);
+  c *= mix(vec3(1.0), vec3(0.84, 0.80, 0.90), stroke(a, a.chance < 0.7 ? 0.8 : 0.0));
+  c = mix(c, lit, stroke(b, b.chance < mix(0.62, 0.34, near) ? 0.35 + 0.8 * b.chance : 0.0));
+  // The road of light: closed under the sun, single glints at its edges.
+  float half_ = 26.0 + 0.5 * p.y;
+  c = mix(c, vec3(0.93, 0.55, 0.38), 0.7 * (1.0 - near) * steps(clamp(1.25 - abs(p.x) / half_ + 0.3 * (bayer4(px) - 0.5), 0.0, 1.0)));
+  c = mix(c, vec3(1.0, 0.76, 0.40), stroke(d, 1.6 - 1.05 * abs(d.middle) / half_ - 0.75 * d.chance));
+  c = mix(c, vec3(1.0, 0.93, 0.68), stroke(e, 1.4 - 1.6 * abs(e.middle) / half_ - 0.6 * e.chance));
+  c = mix(c, vec3(0.27, 0.15, 0.32), 0.62 * hangs(p));
+  // Under the edge of the quay it is dark, and a little foam washes along there.
+  float left = quay - p.y;
+  float dark = 1.0 + floor(p.y * 0.05);
+  if (left <= dark) return vec3(0.17, 0.10, 0.25);
+  float wash = left - dark - 0.9 * sin(floor(p.x / 5.0) * 0.9 + uTime * 0.6) - 0.9;
+  if (p.y > 24.0 && wash > 0.0 && wash <= 1.0 && cloudy(vec2(p.x * 0.09 + uTime * 0.12, 5.0)) > 0.55) return mix(c, vec3(0.93, 0.66, 0.60), 0.4);
+  return c;
+}
+
 void main() {
   int row = int(uView.y - gl_FragCoord.y);
   vec4 a = texelFetch(uTable, ivec2(0, row), 0);
   if (a.z <= 0.0) {
     vec4 s = uDisc.w > 0.0 ? sun(vec2(gl_FragCoord.x, float(row) + 0.5)) : vec4(0.0);
+    vec2 p = vec2(gl_FragCoord.x - 0.5, float(row)) - uRiver.xy;
+    if (p.y >= 0.0 && uRiver.w > 0.0) s = mix(s, vec4(river(p, ivec2(gl_FragCoord.xy), uRiver.z - uRiver.y), 1.0), uRiver.w);
     if (s.a <= 0.0) discard;
     outColor = s;
     return;
@@ -144,6 +298,8 @@ void main() {
     if (lot > 0.8 && at.x > 0.25 && at.x < 1.75) road *= 1.0 + (lot > 0.9 ? -0.1 : 0.07) * within(at.y, run, 0.6, 2.0 + 9.0 * (lot - 0.8));
   }
 
+  if (dz < 1.6 && side < half_ - 0.3 && open < 0.5) road *= mix(1.0, years(mod(in_, lane), floor(in_ / lane), z, run, w, lane, c.x), smoothstep(1.6, 0.9, dz));
+
   // Lane lines.
   float line = 0.0;
   if (side < half_ - 0.6) {
@@ -185,63 +341,80 @@ void main() {
   edge = mix(edge, slab, within(out_, w, 0.28, 60.0));
   vec3 base = mix(edge, road, out_ > -0.45 ? step(0.5, open) : 1.0);
 
-  // The river at the end of the street.
-  bool wet = z > uLight.z;
-  if (wet) {
-    float ripple = hash2(vec2(floor((gl_FragCoord.x + 40.0 * hash1(float(row))) / (3.0 + 9.0 * hash1(float(row) + 0.5))), float(row) + 100.0 * floor(uTime * 3.0 + hash1(float(row)))));
-    base = mix(uFog * vec3(0.42, 0.36, 0.55), uFog * vec3(0.75, 0.62, 0.72), step(0.7, ripple));
-  } else {
+  // The land ends at the quay: a row of light stones, and the river.
+  if (z > uLight.z) {
+    outColor = vec4(mix(uFog, river(vec2(gl_FragCoord.x - 0.5, float(row)) - uRiver.xy, px, uRiver.z - uRiver.y), uRiver.w), 1.0);
+    return;
+  }
+  base = mix(base, col[4] * (1.0 - 0.14 * beat(x, w, 2.4, 0.12)), within(z, dz, uLight.z - 0.9, uLight.z));
+  {
     float dark = uLight.x * within(x, w, -400.0, c.w);
     // Under trees: shade, and round coins of sun in it, in swarms where the leaves are thin. Dark patches on a light road would be holes, and those are
     // something to steer around.
     if (uLight.y > 0.0 && dz < 6.0) {
       float thin = 0.62 * smoothstep(0.42, 0.66, cloudy(vec2(x * 0.36 + 9.0, z * 0.17)));
       // Further away they run into one grey.
-      float sun_ = thin > 0.0 && dz < 3.0 ? steps(min(1.0, coins(x, z, run, thin, 3.0) + coins(x + 0.21, z + 0.27, run, thin, 40.0) + coins(x + 0.09, z + 0.53, run, thin, 80.0))) : 0.0;
+      float sun_ = thin > 0.0 && dz < 3.0 ? steps(min(1.0, coins(x, z, run, thin, 3.0) + coins(x + 0.21, z + 0.27, run, thin, 40.0))) : 0.0;
       dark = max(dark, uLight.y * mix(0.9 - 0.75 * sun_, 0.7, smoothstep(0.7, 3.0, dz)));
+      // What falls through there is the low sun, and golden.
+      base *= 1.0 + vec3(0.3, 0.17, -0.06) * sun_ * uLight.y;
     }
     float sunlit = max(uLight.x, uLight.y);
     // Asphalt warms up in the sun. What is painted on it is bright enough.
     vec3 warm = 1.0 + vec3(0.13, 0.13, 0.12) * sunlit * (1.0 - smoothstep(0.4, 0.7, luma(base)));
     base *= mix(warm, vec3(0.66, 0.66, 0.84), dark);
   }
-  vec3 lit = wet ? base : base * uMul + uAdd;
+  vec3 lit = base * uMul + uAdd;
   // In finer steps than on a front: the asphalt is one large calm area, and any pattern would show on it.
   vec3 lamp = lamps(uLamps, gl_FragCoord.xy, px, 40.0);
-  // Many signs together stay as colourful as one: they never add up to white.
-  if (uLight.w > 0.0) {
-    float most = max(lamp.r, max(lamp.g, lamp.b));
-    lamp = mix(vec3(luma(lamp)), lamp, 1.8) / (1.0 + 1.5 * most);
-  }
   lit += base * max(lamp, 0.0) * 1.1;
-  // Signs lie on it in broken strokes.
-  if (uLight.w > 0.0 && !wet) {
-    float deep = floor(z / 0.3);
-    float rough = mix(hash2(vec2(floor(x * 2.2 + 7.0 * hash1(deep)), deep)), 0.5, smoothstep(0.3, 1.2, dz));
-    lit += max(lamp, 0.0) * uLight.w * mix(0.12, 0.6, steps(rough)) * (out_ > 0.0 && open < 0.5 ? 0.25 : 1.0);
+  bool curb = out_ > 0.0 && open < 0.5;
+
+  // A wet road is dark and smooth, darkest where the wheels have pressed the water out of it. Whatever stands on it hangs upside down in it, drawn out towards us
+  // and broken by the grain of the asphalt; far away, where one looks at it from low down, more of it than right below us. Where water stands it is a mirror
+  // with an edge. Sammy is always right above it, and sharp he would flash up in every puddle he rides past: he stays as soft in it as on the road around it, and faint.
+  if (uWet.x > 0.0) {
+    float down = clamp((float(row) - uWet.y) / (uView.y - uWet.y), 0.0, 1.0);
+    vec2 here = vec2(gl_FragCoord.x, float(row) + 0.5);
+    float rough = passing(vec2(x, z), vec2(2.6, 1.6), run);
+    float fine = w < 0.12 ? passing(vec2(x + 40.0, z), vec2(8.0, 4.0), run) : 0.5;
+    float reach = mix(5.0, 40.0, down);
+    vec3 sum = vec3(0.0);
+    float all = 0.0;
+    vec4 him;
+    vec4 self = vec4(0.0);
+    for (int i = 0; i < 8; i++) {
+      // Every pixel looks at other places than the one beside it, or an outline would be there eight times.
+      float k = (float(i) + bayer4(px)) / 8.0;
+      float share = 1.0 - 0.7 * k;
+      vec3 m = mirrored(here - vec2((fine - 0.5) * 5.0 * k, (k + (rough - 0.5) * 0.9) * reach), him);
+      self += share * him;
+      sum += share * mix(m, him.rgb, him.a);
+      all += share;
+    }
+    vec3 seen = sum / all;
+    float pressed = curb ? 0.0 : within(track, w, 0.45, 0.95);
+    // Whatever shines by itself is all there is to see of the road at night.
+    float k = (mix(0.62, 0.28, smoothstep(0.0, 0.8, down)) + 0.06 * pressed) * (1.0 + 0.8 * (fine - 0.5)) * (1.0 + 0.9 * uLight.w * smoothstep(0.25, 0.8, max(seen.r, max(seen.g, seen.b))));
+    lit *= mix(vec3(1.0), curb ? vec3(0.80, 0.82, 0.88) : vec3(0.58, 0.61, 0.70) * (1.0 - 0.14 * pressed), uWet.x);
+    lit = mix(lit, seen, min(0.9, uWet.x * k * (curb ? 0.5 : 1.0)));
+    if (c.z > 0.0 && !curb && dz < 2.5) {
+      float pool = c.z * 0.5 * (stands(x, z - run * 0.3, half_, w) + stands(x, z + run * 0.3, half_, w)) * (1.0 - smoothstep(1.2, 2.5, dz));
+      if (pool > 0.0) {
+        vec3 still = mirrored(here - vec2(0.0, (fine - 0.5) * 6.0), him);
+        still = mix(still, self.rgb / max(self.a, 1e-3), min(0.3, self.a / all));
+        lit = mix(lit, mix(lit * 0.8, still, mix(0.75, 0.5, down)), steps(pool));
+      }
+    }
   }
 
-  // After the rain the open sky at the end of the street hangs upside down in it: long soft strokes, brightest far away and in the middle, that stay where
-  // they are while the road runs through under them. Never a patch: a patch is a puddle, and that is something to steer around.
-  if (c.z > 0.0 && !wet) {
-    float off = abs(gl_FragCoord.x - uView.x * 0.5) / uView.x;
-    float far_ = 1.0 - smoothstep(2.0, 58.0, a.z);
-    float comb = 0.75 * hash1(floor(gl_FragCoord.x / 7.0)) + 0.25 * hash1(floor(gl_FragCoord.x / 3.0) + 0.5);
-    float ripple = mix(hash2(vec2(3.0, floor(z / 0.5))), 0.5, smoothstep(0.4, 1.4, dz));
-    float shine = clamp(0.36 + 0.75 * far_ - 1.1 * off - 0.34 * comb - 0.1 * ripple, 0.0, 1.0);
-    lit = mix(lit * mix(vec3(1.0), vec3(0.82, 0.85, 0.94), c.z), uFog, c.z * 0.62 * floor(shine * 8.0 + 0.5) / 8.0 * (out_ > 0.0 && open < 0.5 ? 0.45 : 1.0));
-  }
-
-  // The sun lies on the road in broken strokes.
+  // The sun lies on the road: one bright band far away, closer to us only on the edges of the worn streaks that lead up to it.
   if (uGlare.y > 0.0) {
     float down = (float(row) - uGlare.w) / (uView.y - uGlare.w);
     float wide = mix(0.30, 1.0, down) * uGlare.z;
     float off = abs(gl_FragCoord.x - uGlare.x) / wide;
-    // Flat strokes that lie on the road, each half a metre deep.
-    float deep = floor(z / 0.45);
-    float rough = mix(hash2(vec2(floor(x * 1.6 + 5.0 * hash1(deep)), deep)), 0.5, smoothstep(0.4, 2.0, dz));
-    float shine = wet ? step(0.35 + 0.5 * off, hash2(vec2(floor(gl_FragCoord.x / 5.0), float(row) + 37.0 * floor(uTime * 5.0)))) : clamp(1.25 - off - 0.55 * rough, 0.0, 1.0);
-    lit = mix(lit, uGlareColor, steps(shine) * uGlare.y);
+    float shine = floor(clamp(1.32 - 0.95 * off - 0.80 * worn(x, z, run, w), 0.0, 1.0) * 8.0 + 0.5) / 8.0;
+    lit = mix(lit, uGlareColor, shine * uGlare.y);
   }
-  outColor = vec4(mix(lit, uFog, wet ? 0.0 : floor(b.z * 24.0 + 0.5) / 24.0), 1.0);
+  outColor = vec4(mix(lit, uFog, floor(b.z * 24.0 + 0.5) / 24.0), 1.0);
 }

@@ -2,6 +2,7 @@ import { clamp, lerp, mod, smoothstep, span } from '../../utils/Math.ts';
 import { noise01 } from '../../utils/Random.ts';
 import { cableEnds } from '../Shore.ts';
 import type { Track } from '../Track.ts';
+import { piers, reflections, towers } from './Piers.ts';
 import { GREEN, PAPER, type Bridge, type Place } from './Place.ts';
 import { PPM, type View } from './View.ts';
 
@@ -71,11 +72,11 @@ const MELT = 3;
 type Picture = (x: number, y: number, h: number, t: number) => number;
 
 const PICTURES: readonly Picture[] = [
-  // Rain: on every string one drop after the other, each with a tail.
-  (x, y, _h, t) => {
-    const k = noise01(Math.round(x / STRING));
-    const above = mod(y + t * (46 + 26 * k) + k * 977, 96 + 58 * k);
-    return above < 6 ? 1 : 0.8 * Math.exp(-above / 24);
+  // A curtain: lit from the cable down to a hem that swings. Nothing falls: single lamps on their way down look like snow.
+  (x, _y, h, t) => {
+    const below = HIGH - h;
+    const hem = 58 + 26 * Math.sin(x * 0.021 - t * 0.7) + 12 * Math.sin(x * 0.047 + t * 0.45);
+    return below < hem ? 0.34 + 0.6 * (below / hem) ** 2 : 0.1;
   },
   // A school of fish, all on their way along the bridge.
   (x, y, h, t) => {
@@ -137,13 +138,14 @@ const shine = (v: View, x: number, y: number, h: number): number => {
 const STEPS: readonly (readonly [ink: number, alpha: number])[] = [
   [0x86a6ea, 0.42], [0x96b6f6, 0.56], [0xb0ccff, 0.7], [0xcce0ff, 0.84], [0xe2eeff, 0.92], [0xfffaea, 1],
 ];
+/** Every second string is warmer and holds back, so that one sees strings and not a field of dots. */
+const WARM = 0xffcf9c;
+const BACK = 0.46;
 
 const lights = (v: View): void => {
   const { b } = v;
   const spark = v.s('bb-spark');
   const l = v.layer;
-  // Points of light: smeared by the ride they would run into each other.
-  v.r.sharpen(0.3);
   const wire = v.track.features.find((f) => f.kind === 'cable' && f.x1 * PPM > v.left && f.x0 * PPM < v.left + v.width);
   const from = Math.max(Math.floor(v.left / STRING), Math.ceil((v.leg.x0 * PPM) / STRING));
   const to = Math.min(Math.ceil((v.left + v.width + 4) / STRING), Math.floor((v.leg.x1 * PPM) / STRING));
@@ -159,14 +161,16 @@ const lights = (v: View): void => {
     // `World` hangs every other string.
     if (k & 1 || high > own) b.pen().fog(v.fog + 0.06).ink(BRIDGE.cable, 0.6).rect(px, l.Y(Math.round(top)), 1, Math.max(0, Math.round(top - road)));
     b.pen().glow(1);
-    for (let y = Math.ceil((road + 14) / LAMP) * LAMP; y < top - 3; y += LAMP) {
+    // Counted from the cable, so that the lamps of all strings lie in rows along it.
+    for (let y = Math.round(top) - 6; y > road + 14; y -= LAMP) {
       const step = Math.min(5, Math.floor(clamp(shine(v, x, y, y - top + HIGH), 0, 1) * 6));
       const [ink, alpha] = STEPS[step]!;
-      const size = step > 3 ? 2 : 1;
-      b.ink(ink, alpha).stretch(spark, px, l.Y(y), size, size);
+      // A bright one is a stroke on its string. A square would be a flake.
+      b.ink(k & 1 ? WARM : ink, k & 1 ? alpha * BACK : alpha).stretch(spark, px, l.Y(y), 1, step > 3 ? 2 : 1);
     }
     // Amber beads along the main cable, for ever the same.
-    if (!(k & 1)) b.ink(0xffc27a, 0.85).stretch(spark, px, l.Y(Math.round(own * PPM)) - 1, 2, 2);
+    const bead = k & 1 ? 1 : 2;
+    b.ink(0xffc27a, k & 1 ? 0.6 : 0.95).stretch(spark, px, l.Y(Math.round(own * PPM)) - 1, bead, bead);
   }
   b.pen();
 };
@@ -178,14 +182,7 @@ const floodlights = (v: View): void => {
     if (px < -90 || px > v.width + 90) return;
     for (const side of [-24, 24]) v.r.lights.cone(px + side, v.layer.Y(Math.round(up * PPM)), side * -0.2, -160, 12, 46, 0xffdcae, 0.5 * v.air.lamps);
   };
-  const x0 = shoreOf(v, v.left / PPM + 20);
-  const wide = across(v);
-  const own = v.track.features.find((f) => f.kind === 'tower' && f.x0 > x0 && f.x1 < x0 + wide);
-  for (let i = 0; i < BRIDGE.towers; i++) {
-    const m = x0 + (wide / BRIDGE.towers) * (i + 0.5);
-    if (!own || Math.abs(m - own.x0) >= 34) lamp(m, smooth(v, m) + 1);
-  }
-  if (own) lamp((own.x0 + own.x1) / 2, own.y0 + 1);
+  for (const t of towers(v, BRIDGE)) lamp(t.x, t.y + 1);
 };
 
 /** Metres between two lamps on the road. `Dressing` sets them up; their cold light is ours. */
@@ -343,7 +340,7 @@ const water = (v: View): void => {
     strokes(v, px, y + 2, 5, 0xffc878, 0.4, 7);
     b.pen();
   });
-  pass(v, [['bb-buoy', 220], ['bb-buoy', 660]], 80, (name, x) => {
+  pass(v, [['bb-buoy', 220]], 80, (name, x) => {
     const px = v.X(x);
     const y = v.water + 40 + Math.round(Math.sin(v.time * 1.3 + x) * 1.6);
     b.pen().above().ink(0x0c1430, 0.45).rect(px - 24, y + 1, 48, 2);
@@ -364,7 +361,7 @@ export const BAY_BRIDGE: Place = {
   dressing: {
     lamp: 'bb-lamp', lampEvery: LAMPS, trees: [], treeChance: 0,
     props: [],
-    propChance: 0, people: [['bb-couple', 3], ['photographer', 2], ['ped-6', 2], ['jogger-1', 2], ['ped-5', 1.5], ['ped-0', 1.5]], crowd: 0.2,
+    propChance: 0, people: [['bb-couple', 1], ['photographer', 1.5], ['ped-6', 1.5], ['ped-6b', 1], ['jogger-1', 1], ['jogger-0', 1], ['jogger-2', 1], ['ped-5', 1.5], ['ped-0', 1.5], ['ped-8', 1]], crowd: 0.2,
     parked: [], parkedChance: 0,
     critters: [['gull', 3]],
     overhead: 'none',
@@ -398,6 +395,8 @@ export const BAY_BRIDGE: Place = {
     far: shore,
     mid: water,
     street: (v) => {
+      reflections(v, BRIDGE);
+      piers(v, BRIDGE, 0xb9c8ff);
       floodlights(v);
       lights(v);
       railing(v);

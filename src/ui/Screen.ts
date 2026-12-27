@@ -24,6 +24,8 @@ export interface Shell {
   readonly encore: EncoreDesk;
   /** Where he is in the window, in interface pixels. */
   readonly anchor: { readonly x: number; readonly y: number };
+  /** The finger on the glass is still tapping as it did in the ride, and has read nothing. */
+  readonly pumping: boolean;
   /** From where to where he reaches in a ride-out, with what he holds. */
   readonly span: { readonly top: number; readonly bottom: number };
   /** The ride-out that is on, or whose results are up. */

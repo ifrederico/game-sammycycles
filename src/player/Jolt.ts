@@ -40,7 +40,7 @@ export class Jolt {
   /** What the last landing was: 0 if his legs took it. */
   start(bike: BicyclePhysics): number {
     const { landing } = bike;
-    const hard = landing.quality === 'poor' ? clamp01(bike.hardness(landing.impact)) : 0;
+    const hard = landing.quality === 'poor' ? clamp01(bike.hardness(landing.impact, landing.airtime)) : 0;
     if (hard < FELT) return 0;
     this.hard = hard;
     this.near = hard >= (bike.dizzy ? NEARLY / 2 : NEARLY);

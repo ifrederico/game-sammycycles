@@ -118,10 +118,10 @@ const scenery: Scenery = {
 
 export const HAIGHT: Place = {
   dressing: {
-    lamp: 'lamp-golden', lampEvery: LAMPS, trees: ['tree-street-1'], treeChance: 0.24,
+    lamp: 'lamp-golden', lampEvery: LAMPS, trees: ['tree-street-1', 'tree-plum', 'tree-berry'], treeChance: 0.24,
     props: [['ha-strummer', 3], ['ha-hula', 3], ['ha-dog', 1], ['planter-0', 2], ['planter-1', 2], ['bench', 1], ['bike-rack', 2]],
     propChance: 0.42, people: [['ped-ha-0', 5], ['ped-ha-1', 5], ...PEOPLE], crowd: 0.46,
-    parked: [['ride-camper', 3], ['ride-bug', 3], ['car-vintage-1', 1]], parkedChance: 0.24,
+    parked: [['ride-camper', 1], ['ride-camper-b', 1], ['ride-camper-c', 1], ['ride-bug', 1], ['ride-bug-b', 1], ['ride-bug-c', 1], ['car-vintage-1', 1]], parkedChance: 0.24,
     critters: [['pigeon', 5], ['dog', 1], ['cat', 1]],
     overhead: 'none',
     drift: 0.4, driftColors: [0xf2b8c6, 0xf6d98a], street: 'HAIGHT ST', deck: [0xb56b5c, 0x9a5850],
@@ -130,7 +130,7 @@ export const HAIGHT: Place = {
     name: 'AFTERNOON',
     sky: [0x4492c8, 0x72b3d6, 0xa9d6dc, 0xeae5c4, 0xffdfa2],
     light: [1.07, 0.99, 0.88], lift: [0.014, 0.01, 0.022], haze: 0xe6dcc0, fog: [0.55, 0.42, 0.22, 0.04],
-    sun: [0.3, 0.36, 13, 0.55], sunColor: 0xfff8dc, halo: 0xffeab8, moon: [0.2, 0.2, 8, 0], stars: 0,
+    sun: [0.58, 0.36, 13, 0.55], sunColor: 0xfff8dc, halo: 0xffeab8, moon: [0.2, 0.2, 8, 0], stars: 0,
     windows: 0.05, neon: 0.25, lamps: 0, water: 0x4d7f9c, glint: 0xfff2cf, sparkle: 0.6,
     cloud: [1.04, 1.0, 0.94], clouds: 0.6, hero: [1.06, 1.02, 0.96], rim: [0.04, 0.03, 0.01], night: 0, ground: [56, 18, 8],
   },

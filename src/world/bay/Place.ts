@@ -6,7 +6,7 @@ import type { View } from './View.ts';
 
 /** A suspension bridge: what `World` needs to know to hang its cables. */
 export interface Bridge {
-  /** Towers from shore to shore, and the sprite of one. `<tower>-pier` repeats downwards into the water. */
+  /** Towers from shore to shore, and the sprite of one. What carries it is `<tower>-legs` and `<tower>-foot`, see `Piers.ts`. */
   towers: number;
   tower: string;
   /** Metres from the deck to the saddle on top of a tower. */
@@ -34,7 +34,7 @@ export interface Scenery {
   mid?: (v: View) => void;
   /** At the far side of the road: in front of the houses, behind people, lamps and everything that counts. */
   street?: (v: View) => void;
-  /** For what drives: in front of the houses, but behind the pavement and everybody on it, so that nobody takes it for something to jump over. See `View.vehicle`. */
+  /** For what drives: in front of the houses, but behind the pavement and everybody on it, so that nobody takes it for something to jump over. See `View.drive`. */
   road?: (v: View) => void;
   /** Closer than Sammy. Keep it rare and small. */
   near?: (v: View) => void;

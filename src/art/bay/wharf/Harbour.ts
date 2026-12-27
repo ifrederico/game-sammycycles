@@ -215,6 +215,34 @@ export const LOTS = {
     bollard(b, 60, 47);
     gull(b, 20, 1);
   } },
+  /** Rope from bollard to bollard, and the rest of it laid out neatly between them. */
+  'fw-lot-rope': { w: 72, h: 30, draw: (b: Bitmap): void => {
+    quay(b);
+    for (const [r, c] of [[8, SAND[1]], [6.4, SAND[3]], [4.6, SAND[1]], [3, SAND[3]]] as const) b.oval(30, 21, r, r * 0.4, c);
+    for (let x = 10; x < 58; x++) b.rect(x, 12 + Math.round(5 * Math.sin(((x - 10) / 48) * Math.PI)), 1, 2, SAND[2]).px(x, 12 + Math.round(5 * Math.sin(((x - 10) / 48) * Math.PI)), SAND[4]);
+    bollard(b, 6, 22);
+    bollard(b, 54, 22);
+  } },
+  /** The piles of a pier that is no longer there. On the highest of them somebody always sits. */
+  'fw-lot-piles': { w: 96, h: 52, draw: (b: Bitmap): void => {
+    for (const [x, h] of [[6, 26], [17, 20], [36, 33], [48, 24], [70, 29], [82, 18]] as const) {
+      const y = b.h - 6 - h;
+      b.rect(x, y, 6, h, DRIFT[1]).vline(x, y, h, DRIFT[3]).vline(x + 5, y, h, DRIFT[0]).hline(x, y, 6, DRIFT[4]).hline(x, y + 1, 6, DRIFT[2]);
+      // Weed as high as the tide comes.
+      b.rect(x, b.h - 13, 6, 7, SEA[0]).hline(x + 1, b.h - 14, 4, SEA[1]).hline(x - 2, b.h - 8, 10, RIPPLE);
+    }
+    pelican(b, 33, 2);
+    gull(b, 68, 11, true);
+    quay(b, 6);
+  } },
+  /** A bench that looks at the water, and a lifebelt that hopes to stay where it is. */
+  'fw-lot-bench': { w: 72, h: 40, draw: (b: Bitmap): void => {
+    quay(b, 7);
+    b.rect(8, 21, 30, 3, DRIFT[2]).hline(8, 21, 30, DRIFT[4]).rect(8, 16, 30, 3, DRIFT[2]).hline(8, 16, 30, DRIFT[4]).rect(7, 26, 32, 2, DRIFT[3]).hline(7, 27, 32, DRIFT[0]);
+    for (const x of [10, 34]) b.rect(x, 15, 2, 18, NAVY[1]).vline(x, 15, 18, NAVY[3]);
+    b.rect(55, 8, 3, 25, WHITE[2]).vline(55, 8, 25, WHITE[4]).vline(57, 8, 25, WHITE[0]).rect(53, 6, 7, 2, CRAB[2]).hline(53, 6, 7, CRAB[3]);
+    b.oval(56.5, 18, 6, 6, CRAB[2]).oval(56.5, 18, 3, 3, WHITE[1]).rect(55, 12, 3, 3, C.paper).rect(55, 21, 3, 3, C.paper).rect(50, 17, 3, 3, C.paper).rect(60, 17, 3, 3, C.paper);
+  } },
   /** Nothing but a rail, a telescope for a coin, and the whole bay. */
   'fw-lot-rail': { w: 96, h: 44, draw: (b: Bitmap): void => {
     quay(b, 7);

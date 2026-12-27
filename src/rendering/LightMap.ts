@@ -154,15 +154,10 @@ export class LightMap {
   }
 
   /** The places of a drawing that glow. */
-  glints(s: Sprite): readonly Shine[] {
+  private glints(s: Sprite): readonly Shine[] {
     let list = this.shines.get(s);
     if (!list) this.shines.set(s, (list = this.look(s)));
     return list;
-  }
-
-  /** A light that is wider or taller than round, such as the picture of a sign on a wet road. Colours 0..1. */
-  oval(x: number, y: number, rx: number, ry: number, r: number, g: number, b: number, k: number): void {
-    this.push(x, y, rx, 0, 0, ry, 0, 0, r, g, b, k);
   }
 
   /** Whatever glows in a drawing that stands at (x, y). */

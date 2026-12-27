@@ -147,8 +147,8 @@ const SIDE = story([
  * down he slides, hands last, onto his knees. A shake of the head, and a shrug.
  */
 const OVER = story([
-  { t: 0, on: true, hip: [0, 36, 10], lean: 0.6, hold: 1, lf: [-4, -17, 8], rf: [4, -24, 8] },
-  { t: 0.08, on: false, hip: [1, 50, 10], lean: 1.15, pitch: -0.6, bike: [0, 24], near: true, lf: [-10, -9, -18], rf: [11, -6, -18], shoes: ['toe', 'toe'] },
+  // At once: the picture stands still on the very first of these, and nobody who sits there as if nothing had happened has run into anything.
+  { t: 0, hip: [1, 50, 10], lean: 1.15, hold: 1, pitch: -0.6, bike: [0, 24], near: true, lf: [-10, -9, -18], rf: [11, -6, -18], shoes: ['toe', 'toe'] },
   { t: 0.16, hold: 0, hip: [2, 54, 20], lean: 1.35, pitch: -0.75, bike: [-1, 27], lh: [-21, 9, 8], rh: [21, 9, 8], lf: [-15, -4, -24], rf: [16, 0, -24], shoes: ['sole', 'sole'], open: true },
   // Flat as a poster.
   { t: 0.22, go: 'in', near: false, hip: [3, 40, 14], lean: 0.85, side: 0.04, head: [0, -7], lh: [-25, 3, 0], rh: [25, 6, 0], lf: [-26, -8, 0], rf: [26, -5, 0], pitch: -0.5, bike: [0, 19], shoes: ['side', 'side'] },
@@ -174,6 +174,11 @@ const OVER = story([
 
 const STORIES = { back: BACK, side: SIDE, over: OVER } as const;
 export type Way = keyof typeof STORIES;
+/**
+ * How far he has left his way of riding behind already in the first drawing, 0..0.12. The back wheel throws him little by little; a blow and the boot of a cab do not,
+ * and the picture stands still on just that drawing.
+ */
+const STRUCK: Readonly<Record<Way, number>> = { back: 0, side: 0.07, over: 0.12 };
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
 /** What changes its sign when the whole thing is seen in a mirror. */
@@ -262,7 +267,7 @@ export class Falls {
       [shoeL, shoeR] = [shoeR, shoeL];
     }
     // It begins with him as he was, and ends with him as he will be.
-    const from = 1 - smooth(clamp01(t / 0.12));
+    const from = 1 - smooth(clamp01((t + STRUCK[way]) / 0.12));
     const to = smooth(clamp01((t - 2.66) / 0.34));
     const w = Math.max(from, to);
     this.sits = w;

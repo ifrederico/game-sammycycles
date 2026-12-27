@@ -58,6 +58,15 @@ describe('words in the sky', () => {
     expect(read()[0]!.text).toBe('GOLDEN BELL!');
   });
 
+  it('wait while something else hangs there, but no longer than they would have lasted', () => {
+    for (const [wait, there] of [[1, 1], [1.4, 0]] as const) {
+      const { s, read } = paper(227, 407);
+      s.shout('BACKFLIP!', 1, false, 1.2, 3);
+      for (let t = 0; t < wait; t += 1 / 60) s.wait(1 / 60);
+      expect(read().length, `after ${wait} s`).toBe(there);
+    }
+  });
+
   it('take two thirds of the width at most in large letters', () => {
     for (const [w, h, touch] of GLASSES) {
       for (const text of ['NICE!', 'ON A ROLL!', '3 HILLS IN ONE!', 'KING OF THE ROAD!']) {

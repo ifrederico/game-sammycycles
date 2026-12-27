@@ -1,19 +1,19 @@
 import type { ArtBook } from '../art/index.ts';
 import { createPose } from '../physics/BicyclePhysics.ts';
-import { PHYSICS, PHYSICS_DT } from '../physics/PhysicsConfig.ts';
+import { BIKE, PHYSICS, PHYSICS_DT } from '../physics/PhysicsConfig.ts';
 import { SammyAnimator } from '../player/Animation.ts';
 import { Leap } from '../player/Leap.ts';
 import { SammyArt } from '../player/SammyArt.ts';
 import { stand } from '../player/Stand.ts';
 import { Autopilot } from '../player/Autopilot.ts';
-import { CameraRig, LEASH, type CameraSubject, heed } from '../rendering/Camera.ts';
+import { CameraRig, LEASH, LEAVES, type CameraSubject, heed } from '../rendering/Camera.ts';
 import { Particles } from '../rendering/Particles.ts';
 import { MARGIN, Renderer, type VisualMode } from '../rendering/Renderer.ts';
 import { Audio, type RideSound } from '../systems/Audio.ts';
 import { Spots } from '../systems/StreetSound.ts';
 import { Input, type Press, type TouchZone } from '../systems/Input.ts';
 import { canVibrate } from '../systems/Install.ts';
-import { Progression, deed, itemsFor, lookFrom, type Goal } from '../systems/Progression.ts';
+import { Progression, deed, itemsFor, lookFrom } from '../systems/Progression.ts';
 import { Storage } from '../systems/Storage.ts';
 import { GameOver } from '../ui/GameOver.ts';
 import { HUD, type Anchor } from '../ui/HUD.ts';
@@ -30,6 +30,7 @@ import { caption, handOver } from '../replay/EncoreUi.ts';
 import { Recorder } from '../replay/Tape.ts';
 import { clamp, clamp01, damp, lerp, smoothstep } from '../utils/Math.ts';
 import { RUSSIAN_HILL, STAGES } from '../world/Stages.ts';
+import { hillsBetween } from '../world/Track.ts';
 import { FIXED_WEATHER, Weather } from '../world/Weather.ts';
 import { World } from '../world/World.ts';
 import { Effects, type Stagehands } from './Effects.ts';
@@ -92,7 +93,6 @@ export class Game implements Shell, Stagehands {
   /** Whoever pressed the button looked away before the ride had begun. */
   private absent = false;
   private readonly tempo = new Tempo();
-  private goalsWon: Goal[] = [];
   private nextCheck = 0;
   private dry = false;
   private slowFrames = 0;
@@ -117,7 +117,7 @@ export class Game implements Shell, Stagehands {
   private perch: number | null = null;
   private readonly probe: HTMLElement;
   private readonly said: HTMLElement | null;
-  private readonly noise: RideSound = { riding: false, alone: true, speed: 0, danger: 0, grounded: true, push: 0, crank: 0, air: 0, boosting: false, multiplier: 1, under: false, rain: 0, paused: false, energy: 0, x: 0, height: 0, vy: 0, airTime: 0, surface: 'street', wet: 0, snow: 0 };
+  private readonly noise: RideSound = { riding: false, alone: true, speed: 0, danger: 0, grounded: true, push: 0, crank: 0, air: 0, boosting: false, multiplier: 1, under: false, rain: 0, paused: false, energy: 0, x: 0, height: 0, vy: 0, airTime: 0, feat: false, ahead: Infinity, surface: 'street', wet: 0, snow: 0 };
   private readonly spots = new Spots();
   private dimmed = 0;
   private readonly canvas: HTMLCanvasElement;
@@ -293,7 +293,6 @@ export class Game implements Shell, Stagehands {
     this.effects.reset();
     this.audio.fresh();
     this.progress.begin();
-    this.goalsWon = [];
     this.nextCheck = 0;
     this.tempo.reset();
     this.loop.timeScale = 1;
@@ -330,7 +329,7 @@ export class Game implements Shell, Stagehands {
 
   play(mode: ModeId, more: Partial<RideSetup> = {}): void {
     const setup: RideSetup = {
-      mode, stage: 0, stay: false, auto: false, intro: false, best: this.progress.bestFor(mode),
+      mode, stage: 0, stay: false, auto: false, intro: false, best: this.progress.bestFor(mode), lost: this.store.data.lost,
       seed: 1 + Math.floor(Math.random() * 1e9),
       ...more,
     };
@@ -384,6 +383,10 @@ export class Game implements Shell, Stagehands {
     if (setup.auto) return;
     if (this.state.now === 'ride' || this.state.now === 'pause') this.file();
     this.play(setup.mode, { stage: setup.stage, stay: setup.stay });
+  }
+
+  get pumping(): boolean {
+    return this.input.pumping;
   }
 
   pause(): void {
@@ -473,7 +476,6 @@ export class Game implements Shell, Stagehands {
   private file(): void {
     // A ride-out counts when it gets to the river, and not before.
     if (this.session.setup.auto) return;
-    this.goalsWon.push(...this.progress.check(this.session));
     this.progress.finish(this.session);
     this.store.save();
   }
@@ -483,20 +485,21 @@ export class Game implements Shell, Stagehands {
   }
 
   private showResults(): void {
-    this.goalsWon.push(...this.progress.check(this.session));
+    const goals = this.progress.reward(this.session);
     const outcome = this.progress.finish(this.session);
     this.store.save();
-    if (this.recorder) this.encore.begin(this.recorder.tape(), this.recorder.highlights.best, outcome.best && outcome.bestBefore > 0 ? 2.2 : 0.9);
-    this.results.show(outcome, this.goalsWon, this.effects.fell);
+    const best = (outcome.best && outcome.bestBefore > 0) || outcome.points > 0;
+    if (this.recorder) this.encore.begin(this.recorder.tape(), this.recorder.highlights.best, best ? 2.2 : 0.9);
+    this.results.show(outcome, goals, this.effects.fell);
     this.state.to('over');
     this.stack = [];
     this.open('over');
     this.announce(this.results.spoken());
-    if (outcome.best && outcome.bestBefore > 0) {
+    if (best) {
       this.animator.celebrate(2.4);
       this.effects.confetti(40, this.session.bike.cx, this.session.bike.cy + 3);
     }
-    if (this.goalsWon.length) this.audio.play('unlock', 0.9);
+    if (goals.length) this.audio.play('unlock', 0.9);
   }
 
   // ------------------------------------------------------------------ settings and small services
@@ -692,7 +695,11 @@ export class Game implements Shell, Stagehands {
     s.wide = scene.wide;
     heed(s, track.warned(p.cx));
     stand(p, scene);
-    if (scene === this.session) this.leap.apply(p, this.road);
+    if (scene !== this.session) return;
+    this.leap.apply(p, this.road);
+    // It stays with the street while he falls out of it, and looks where he went.
+    const { hole } = this.effects.plunge;
+    if (hole && s.y < hole.y1 + BIKE.comHeight) [s.y, s.vy] = [hole.y1 + BIKE.comHeight, 0];
   }
 
   draw(blend: number, dt: number): void {
@@ -730,6 +737,7 @@ export class Game implements Shell, Stagehands {
     this.camera.anchorY = sideways ? 0.66 : 0.72;
     // In front of the locker Sammy stops, and the camera comes close: this is about clothes.
     this.camera.near = this.dressing ? 0.5 : 1;
+    this.camera.close = this.lies;
     this.camera.leash = LEASH;
     if (state.now === 'title' && this.ui.portrait) this.makeRoom(dt);
     // As soon as he is back on the road after his last fall, and before the results come up.
@@ -750,7 +758,7 @@ export class Game implements Shell, Stagehands {
       this.world.update(renderer, session, this.particles, wdt);
       this.effects.update(wdt);
       this.particles.update(wdt, 1.5 + this.weather.skies.wind * 9, this.world.nature.wind);
-      this.animator.update(session.bike, this.pose, wdt, this.subject.ground, session.danger);
+      this.animator.update(session.bike, this.pose, wdt, this.subject.ground, session.danger, this.encore.session ? undefined : this.effects.plunge);
     }
     if (state.now === 'ride') this.rideRules(dt);
     if (state.now === 'title') this.stepAside(dt);
@@ -769,6 +777,14 @@ export class Game implements Shell, Stagehands {
     renderer.render(this.world.air, this.worldTime);
     this.listen(dt);
     this.govern(dt);
+  }
+
+  /** He is down, and there is something to see: his face, the stars, the bicycle beside him. In a hole he is out of the picture soon, and the way back begins early enough to be over when he rides on. */
+  private get lies(): boolean {
+    const { bike, phase, track } = this.session;
+    if (phase !== 'down' || this.calm() || this.encore.session || this.state.now !== 'ride') return false;
+    if (bike.lake === -Infinity && !bike.platform && track.ground.isGap(bike.cx)) return false;
+    return bike.crashTime < GAME.crashSeconds - LEAVES - 1 / 30 + (bike.tumble.kind ? GAME.slideSeconds * bike.tumble.swift : 0);
   }
 
   /** One picture of the ride-out. `passed`: seconds of the ride in it. */
@@ -861,7 +877,6 @@ export class Game implements Shell, Stagehands {
       this.nextCheck = 0.5;
       const won = this.progress.check(session);
       if (won.length) {
-        this.goalsWon.push(...won);
         this.store.saveSoon();
         // What is held back on a first ride stands in the results.
         const said = won.filter((g) => this.hud.say(g.name, 'icon-trophy', false, deed(g, this.store.data.settings.mph)));
@@ -906,14 +921,12 @@ export class Game implements Shell, Stagehands {
   private placeSammy(dt: number): void {
     const r = this.renderer;
     const c = this.camera;
-    const { bike, fresh } = this.encore.session ?? this.session;
+    const { bike } = this.encore.session ?? this.session;
     const { sammy } = r;
     sammy.x = this.pose.cx * PPM - (c.px - r.seenW * c.anchorX) - this.sammy.cx;
     // On the road he goes by whole rows, like the road itself. Rounded apart, there would be light under the tyres in every other picture.
     const up = this.pose.cy * PPM + this.sammy.cy;
     sammy.y = c.py + r.seenH * c.anchorY - (bike.mode === 'ground' ? Math.floor(up + 0.3) : up);
-    // Blinks for a moment after a fall, while nothing can hurt him.
-    sammy.on = fresh && !this.leap.on && Math.floor(this.worldTime * 14) % 2 === 0 ? 0.6 : 1;
     const want = bike.boosting ? 1 : 0;
     sammy.echo = damp(sammy.echo, want, want ? 14 : 5, dt);
     if (sammy.echo < 0.02) sammy.echo = 0;
@@ -995,6 +1008,8 @@ export class Game implements Shell, Stagehands {
     sound.height = session.heightAboveRoad();
     sound.vy = bike.vy;
     sound.airTime = bike.airTime;
+    sound.feat = bike.mode === 'air' && (bike.flipped !== 0 || hillsBetween(session.track.ground, bike.takeoffX, bike.cx) > 0);
+    sound.ahead = riding && !session.bestPassed ? session.setup.best - session.distance : Infinity;
     const { stage } = session.track.legAt(bike.cx);
     // On Russian Hill the cable runs right under the road.
     sound.surface = bike.platform?.kind ?? (stage === RUSSIAN_HILL ? 'rail' : STAGES[stage]!.surface);

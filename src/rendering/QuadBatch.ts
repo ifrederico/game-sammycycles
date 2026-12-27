@@ -16,6 +16,10 @@ export class QuadBatch {
   private readonly uv = new Float32Array(MAX_QUADS * 8);
   private readonly col = new Uint8Array(MAX_QUADS * 16);
   private readonly fx = new Uint8Array(MAX_QUADS * 16);
+  /** Row of the road below each corner. Only the ride-out has a road that shows things upside down. */
+  private readonly foot = new Float32Array(MAX_QUADS * 4);
+  private readonly feet: THREE.BufferAttribute;
+  private stood = false;
   private readonly attrs: THREE.BufferAttribute[];
   /** Quads written this frame. */
   count = 0;
@@ -29,6 +33,7 @@ export class QuadBatch {
   private unlitV = 0;
   private seedV = 0;
   private addV = 0;
+  private footV = 0;
 
   /** A solid white pixel in the atlas, for flat colour. */
   white: Sprite = { u: 0, v: 0, w: 1, h: 1, ax: 0, ay: 0 };
@@ -54,6 +59,7 @@ export class QuadBatch {
       make('aPos', this.pos, 2, false), make('aUv', this.uv, 2, false),
       make('aColor', this.col, 4, true), make('aFx', this.fx, 4, true),
     ];
+    this.feet = make('aFoot', this.foot, 1, false);
     this.geometry.setIndex(new THREE.BufferAttribute(index, 1));
     this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
   }
@@ -64,13 +70,14 @@ export class QuadBatch {
 
   begin(): void {
     this.count = 0;
+    this.stood = false;
     this.pen();
   }
 
   /** Marks the written part of each buffer for upload. */
   end(): void {
     this.peak = Math.max(this.peak, this.count);
-    for (const at of this.attrs) {
+    for (const at of this.stood ? [...this.attrs, this.feet] : this.attrs) {
       at.clearUpdateRanges();
       at.addUpdateRange(0, this.count * 4 * at.itemSize);
       at.needsUpdate = true;
@@ -82,7 +89,7 @@ export class QuadBatch {
   /** Resets the pen: white tint, opaque, lit, no fog. */
   pen(): this {
     this.r = this.g = this.b = this.a = 255;
-    this.fogV = this.unlitV = this.seedV = this.addV = 0;
+    this.fogV = this.unlitV = this.seedV = this.addV = this.footV = 0;
     return this;
   }
 
@@ -147,6 +154,13 @@ export class QuadBatch {
     return this;
   }
 
+  /** In the ride-out: stands on the road at this row of the picture, so a wet road shows it upside down from there. */
+  stands(row: number): this {
+    this.footV = Math.max(1, row);
+    this.stood = true;
+    return this;
+  }
+
   /** 1 = adds light instead of covering. */
   add(v: number): this {
     this.addV = v <= 0 ? 0 : v >= 1 ? 255 : v * 255;
@@ -170,6 +184,7 @@ export class QuadBatch {
     fx[c + 1] = this.unlitV;
     fx[c + 2] = this.seedV;
     fx[c + 3] = this.addV;
+    this.foot[i] = this.footV;
   }
 
   /** Any four-sided patch of texture. Corners run clockwise from the top left. */

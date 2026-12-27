@@ -100,7 +100,7 @@ export class Autopilot {
       along = f.speed * (1 + P.perfectBonusMin);
       extra = 90;
     } else {
-      const hard = Math.max(0, bike.hardness(f.into));
+      const hard = Math.max(0, bike.hardness(f.into, airtime));
       // All but thrown, and if there is no other way, then the softest.
       if (hard + bike.shaken > 0.8) return -1e5 - 1e4 * hard;
       along += (f.speed - along) * P.landingKeep;

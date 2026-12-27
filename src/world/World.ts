@@ -1,14 +1,15 @@
 import type { Atlas } from '../art/Atlas.ts';
+import { ANIMS } from '../art/Figure.ts';
 import { NATURE } from '../art/NatureArt.ts';
 import { BASE_HEIGHT, PPM } from '../game/GameConfig.ts';
 import type { Session } from '../game/Session.ts';
 import type { CameraRig } from '../rendering/Camera.ts';
-import { Atmosphere, CLEAR, HOURS, type Skies } from '../rendering/Lighting.ts';
+import { Atmosphere, CLEAR, HOURS, sunAt, type Skies } from '../rendering/Lighting.ts';
 import type { RidePose } from '../physics/BicyclePhysics.ts';
 import type { Particles } from '../rendering/Particles.ts';
 import type { Renderer } from '../rendering/Renderer.ts';
 import type { Spots } from '../systems/StreetSound.ts';
-import { clamp, clamp01, damp, lerp, smoothstep } from '../utils/Math.ts';
+import { clamp, clamp01, lerp, smoothstep } from '../utils/Math.ts';
 import { hash2 } from '../utils/Random.ts';
 import { ebb, SUNK } from './Tide.ts';
 import { Border } from './Border.ts';
@@ -21,14 +22,14 @@ import { Moments } from './Moments.ts';
 import { Nature } from './Nature.ts';
 import { DRESSING } from './Neighborhoods.ts';
 import { drawShadow } from './Shadow.ts';
-import { drawGusts, drawSlipstream } from './Slipstream.ts';
+import { drawSlipstream } from './Slipstream.ts';
 import type { Bridge, Place, Scenery } from './bay/Place.ts';
 import { PLACES } from './bay/index.ts';
 import { View } from './bay/View.ts';
 import { Shore, cableEnds } from './Shore.ts';
-import { CHINATOWN, PARK_STAGE, STAGES } from './Stages.ts';
+import { CHINATOWN, PARK_STAGE, STAGES, WHARF } from './Stages.ts';
 import { Park } from './Park.ts';
-import { StreetProps, slantingBand } from './StreetProps.ts';
+import { KERB, LAMPLIT, StreetProps, slantingBand } from './StreetProps.ts';
 import type { Track } from './Track.ts';
 import { Underground } from './Underground.ts';
 import { Traffic } from './Traffic.ts';
@@ -40,6 +41,9 @@ const PARK: ReadonlySet<number> = new Set([PARK_STAGE]);
 const where = (is: (p: Place) => unknown): number[] => PLACES.flatMap((p, i) => (is(p) ? [i] : []));
 const RIVER = new Set(where((p) => p.water === 'river'));
 const BRIDGES = new Set(where((p) => p.bridge));
+/** Where the painted sky has a strip of water of its own under the far shore, and how many rows of it (`skyBay`). */
+const STRAIT: ReadonlySet<number> = new Set([WHARF]);
+const STRAIT_ROWS = 18;
 const SEA = new Set(where((p) => p.water === 'sea'));
 /** The night that a night ride turns every hour into. */
 const NIGHT = CHINATOWN;
@@ -47,8 +51,9 @@ const NIGHT = CHINATOWN;
 const ENDLESS_SPAN = 900;
 /** Pixels that a claim on the street is made earlier than a sight is drawn. People, lamps and houses find their places that far outside the picture. */
 const EARLY = 600;
-/** How much of the smear people and things on the pavement get. They have to be recognised in passing. */
-const PASSERS = 0.2;
+
+/** Seconds that it takes to throw a helmet. */
+const THREW = 0.25;
 
 /** The whole visible city: layers, light, weather and everything that lives in it. */
 export class World {
@@ -102,6 +107,7 @@ export class World {
     this.metro = new Metro(atlas);
     this.nature = new Nature(atlas);
     this.props.nature = this.course.nature = this.nature;
+    this.buildings.wind = this.nature.wind;
     this.course.metro = this.metro;
     this.park = new Park(atlas);
     this.underground = new Underground(atlas);
@@ -159,7 +165,8 @@ export class World {
       a = Object.assign(this.nightA, HOURS[NIGHT], { ground: a.ground });
       b = Object.assign(this.nightB, HOURS[NIGHT], { ground: b.ground });
     }
-    this.air.set(a, b, t, this.skies);
+    const sun = this.neonNight > 0.5 ? undefined : sunAt(prev && HOURS[prev.stage], HOURS[leg.stage]!, HOURS[next?.stage ?? (leg.stage + 1) % HOURS.length], x - leg.x0, leg.plan - x);
+    this.air.set(a, b, t, this.skies, sun);
     // Clouds drift over the sun now and then.
     const day = 1 - this.air.night;
     const sunny = smoothstep(0.4, 0.6, day) * smoothstep(0.25, 0.4, this.air.clouds);
@@ -190,7 +197,6 @@ export class World {
     this.critters.update(s, particles, dt);
     this.mist.update(s, particles, this.air, this.skies.fog, this.wind * 2, dt);
     this.props.update(dt, s);
-    this.props.standing = damp(this.props.standing, s.bike.speed < 1.5 ? 1 : 0, 2.4, dt);
     this.traffic.update(r, s.track, s.bike.cx, dt);
     this.metro.update(s.track, s.bike.cx, dt);
     this.park.update(s.track, s.bike.cx);
@@ -317,7 +323,7 @@ export class World {
     const park = this.share(track, x, PARK);
     mid.haze.set(midRow - 130, midRow + 60, lerp(0.7, 0.2, park));
     if (river > 0.01) {
-      r.water(row, river);
+      r.water(row, river, STRAIT_ROWS * this.share(track, x, STRAIT));
       this.traffic.drawBoats(r, air, row, time, smoothstep(0.3, 0.9, river));
     }
     const lake = this.park.waterRow(r, air);
@@ -353,18 +359,14 @@ export class World {
     const { ground } = track;
     this.mist.banks(r, 'street', air, fog * 0.8, time, (wx) => ((ground.y(wx / PPM - 9) + ground.y(wx / PPM) + ground.y(wx / PPM + 9)) / 3) * PPM + 12, 26);
     // Behind the pavement and everybody on it: nobody shall take a cable car for something to jump over.
-    r.sharpen(PASSERS);
     this.underground.drawBridge(r, track, time);
     this.scenery(r, s, 'street', 'road', time, r.layers.street.Y(0));
     this.border.draw(this.view);
-    // Whatever Sammy rides on, picks up or has to avoid stays crisp at any speed.
-    r.sharpen(0);
-    this.course.drawBehind(r, air, s, time);
+    this.course.drawBehind(r, air, s);
     this.course.writeHeights(r, track);
     this.border.mark(r, track);
     this.shore.note(r, track);
     r.terrainHere();
-    r.sharpen(PASSERS);
     this.shore.drawUnder(r, air, track, time);
     if (!this.quiet) {
       this.underground.draw(r, track, time);
@@ -373,6 +375,7 @@ export class World {
     this.drawSunlight(r, track);
     this.weather?.drawGround(r, air, track, time);
     this.props.riderX = bike.cx * PPM;
+    this.props.room = s.finder.x * PPM;
     this.mist.valleys(r, air, track, fog, this.wind * 2);
     this.nature.ropes.drawPosts(r, track, this.buildings);
     this.props.drawOn(r, air, track, time);
@@ -380,10 +383,10 @@ export class World {
     this.critters.draw(r, air, track, time);
     this.nature.drawStreet(r, air);
     this.mist.valleys(r, air, track, fog, this.wind * 2, 0.3);
-    r.sharpen(0);
-    drawGusts(r, s, cam, air.night, this.detail < 0.5);
+    drawSlipstream(r, s, cam, air.night, this.detail < 0.5);
     this.course.drawOn(r, air, s, time);
     this.drawBestFlag(r, s, time);
+    this.drawFinder(r, s, time);
     if (!this.leaping) {
       this.drawHeadlight(r, s);
       if (this.rider) drawShadow(r, s, this.rider, this.lift);
@@ -396,7 +399,6 @@ export class World {
     particles.draw(r, 'front', true);
     this.nature.drawFront(r, air);
     this.weather?.drawFall(r, 'front', track, time, 0);
-    drawSlipstream(r, s, cam, this.detail < 0.5);
 
     const near = r.open('near');
     near.mul.copy(air.light).multiplyScalar(0.9);
@@ -624,6 +626,32 @@ export class World {
     const y = l.Y(Math.round(s.track.ground.y(at) * PPM) + 9);
     r.batch.pen().glow(0.4).sprite(f, x, y + Math.round(Math.sin(time * 5) * 0.6));
     r.batch.pen();
+  }
+
+  /** Whoever has found the helmet of his last ride, in front of everybody else on the pavement, and the helmet on its way to him. */
+  private drawFinder(r: Renderer, s: Session, time: number): void {
+    const { x: at, thrown, caught } = s.finder;
+    if (Number.isNaN(at)) return;
+    const l = r.layers.street;
+    const x = l.X(at * PPM);
+    const road = s.track.ground.y(at);
+    const b = r.batch;
+    if (x > -60 && x < r.viewW + 60) {
+      const pose = thrown < 0 ? 'finder-hold' : thrown < THREW ? 'finder-throw' : 'finder-cheer';
+      const { frames, fps } = ANIMS[pose]!;
+      const n = Math.floor((pose === 'finder-throw' ? thrown : time) * fps) % frames;
+      const y = l.Y(Math.round(road * PPM) + KERB);
+      this.props.contact(r, x, y, 9, s.track.ground.slope(at));
+      b.pen().glow(LAMPLIT * this.air.lamps).figure();
+      b.sprite(this.atlas.get(`${pose}-${n}`), x, y, true);
+      // After dark the light of a lantern falls on what is being held up.
+      if (thrown < 0) r.lights.round(x - 20, y - 36, 30, 0xffd9a0, 0.6 * this.air.lamps);
+    }
+    if (thrown >= 0 && !caught) {
+      const h = s.finder.flight(s.bike, road);
+      b.pen().glow(0.5).sprite(this.atlas.get(`helmet-${Math.floor(thrown * 16) % 4}`), l.X(h.x * PPM), l.Y(h.y * PPM));
+    }
+    b.pen();
   }
 
   /** Lanterns that hang into the picture from above. They only brush the sky: nothing ever stands between the lens and the road. */

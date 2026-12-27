@@ -29,3 +29,8 @@ export const FOREST = paint(0x4a8658, 0xb0bc5c, 0xe07048, 0xd88a34, UMBER, LEMON
 export const VIOLET = paint(0x7a68bc, 0xb896d8, GOLDEN, 0xb84a6a);
 export const COBALT = paint(0x4272b4, 0x7ab8d8, 0xf09060, 0xe0a83c);
 export const RUST = paint(0xc65a42, 0xeaa04e, 0x3f9a96, 0x35608a, SLATE, LEMON);
+/** For those that keep out of the contest: brown shingles, pale stucco, grey-green and sea-blue boards. */
+export const SHINGLE = paint(0x8f6248, 0xa87a54, GOLDEN, 0x3a7a68, UMBER);
+export const SAND = paint(0xe6cfa4, 0xd8a070, 0xc45a48, 0x2f7480, UMBER);
+export const SAGE = paint(0x8fae84, 0xd8dca8, 0xe07858, 0x7a3f64);
+export const HARBOR = paint(0x7fa6c0, 0xd4e0dc, 0xf0a850, 0xa84452);

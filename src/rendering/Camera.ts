@@ -22,18 +22,39 @@ const HURRY = 0.78;
  */
 const ROOM = 7.6;
 const SIGHT = 0.86;
-/** Within one hill he is a third faster and slower again. The picture goes along with that part of it only, or it would pump. */
+/** Within one hill he is a third faster and slower again. A wide picture goes along with that part of it only, or it would pump. */
 const SWING = 0.4;
 const smallest = (tall: number): number => 1.52 + 0.86 * tall;
-/** Whoever presses down a slope sees the lens come closer instead: what he gains goes into the street, not into the size of the picture. So many seconds of road stay in front of him. */
+/** Whoever presses down a slope sees the lens of a wide picture come closer instead: what he gains goes into the street, not into the size of the picture. So many seconds of road stay in front of him. */
 const KEEN = 0.84;
 /** So much smaller than usual the picture gets for it at the most. */
 const LEAN = 0.88;
 /** So many m/s above the speed he has got used to is as much of a push as one can feel. */
 const PUSH = 5.5;
+/**
+ * Held upright the picture is narrow, and to open it for every jump and close it again would be to breathe with every hill. There a row of hills is one picture: it goes
+ * by the pace he has reached in it, which rises by such a share in a second, counts in full for so many seconds after that and then fades just as slowly.
+ */
+const RISES = 0.5;
+const ROW = 2.5;
+const FADES = 0.3;
+/** Metres that picture is wide, and so many seconds of his ride more: at an ordinary speed that shows him where the smaller jumps end. At a high one it is `ROOM` and more seconds. */
+const STAGE = [23.8, 0.4] as const;
+const AHEAD = 0.81;
+/** Part of its size by which it opens or closes in a second at the most, and by which it opens when there is less than so many seconds of road in front of him. */
+const BREATH = 0.17;
+const GASP = 0.6;
+const LEAST = 0.8;
 /** From so many metres of height on a jump counts as big, up to so many, and by how much the picture opens for it. */
 const GRAND = [2.2, 6] as const;
 const VISTA = 0.16;
+/**
+ * On the road and in the air the camera follows him by the same rule. Only on a real flight it goes down so many metres for each one he goes up, in a wide picture and
+ * held upright: there is a whole sky above him, and he shall climb into it. How much of that a jump gets is settled when he takes off, by the metres it is going to
+ * reach above the edge. The street below him has no say in it: it falls away and comes up again under every hill he flies over, and a roof of a car or a cable begins in one step.
+ */
+const SOARS = [0.33, 1.6] as const;
+const REAL = [0.5, 2] as const;
 /** Nearer to the left edge than this share of the width he never comes, except before a hole. */
 const EDGE = 0.113;
 /** His place in a picture that has opened, as a share of its width: what whirls up behind him belongs to it. */
@@ -41,6 +62,18 @@ const place = (tall: number, pace: number): number => 0.17 - (0.035 + 0.015 * sm
 
 /** m/s between which the road itself begins to come through: from 176 km/h on. */
 const TREMBLES = [49, 54] as const;
+
+/**
+ * Sammy lies there: the lens goes in to him as far as this, so that his face can be read on a phone, but never by more than so much at once. It takes so
+ * many seconds for it and for the way back. A narrow picture slides back by so much of its width as well, or his bicycle would lie outside of it.
+ */
+const PORTRAIT = 0.72;
+const AT_ONCE = 0.4;
+const COMES = 0.6;
+export const LEAVES = 0.5;
+const ASIDE = 0.13;
+/** From close by he may be so much of its height above his place at the most: thrown up on a crest, his head would be out of a wide picture. */
+const HELD = 0.34;
 
 /** How quickly the lens gets going, per second. */
 const HAND = 11;
@@ -112,6 +145,8 @@ export class CameraRig {
   gain = 0;
   /** Below 1 the camera comes in close, as it does in front of Sammy's locker. */
   near = 1;
+  /** True for as long as he is to be seen from close by after a fall. */
+  close = false;
   /** Shorter behind the title of a phone, where he has no more than the street between the name and the pictures. */
   leash: { readonly up: number; readonly down: number } = LEASH;
 
@@ -122,6 +157,8 @@ export class CameraRig {
   private lastX = 0;
   private trauma = 0;
   private clock = 0;
+  /** 0..1: how much of the way in to him is done. */
+  private nearing = 0;
   /** Zoom without the squeeze of a landing, and how fast it opens. */
   private wide = 1;
   private wideV = 0;
@@ -134,6 +171,8 @@ export class CameraRig {
   private done = 0;
   /** Metres by which the picture has slid ahead for it. */
   private slide = 0;
+  /** Metres by which it has slid back to show his bicycle as well. */
+  private aside = 0;
   /** Metres Sammy has got away from the camera, which needs a moment to follow when he shoots forward. */
   private surge = 0;
   private surgeV = 0;
@@ -142,10 +181,18 @@ export class CameraRig {
   private used = 0;
   /** His pace over a whole hill: up and down it he is faster and slower, and the picture shall not pump. */
   private swift = 0;
+  /** The pace he has reached in this row of hills, and seconds for which that still counts in full. */
+  private pace = 0;
+  private row = 0;
   /** 0..1: how far he is into a slope that he presses down. */
   private keen = 0;
   /** 0..1: how big a jump this is. */
   private soar = 0;
+  /** Metres the camera has gone down for a flight, how many it goes for each one that he rises, whether he is flying, and how high he was. */
+  private sunk = 0;
+  private sinks = 0;
+  private flies = false;
+  private high = 0;
   /** 0..1 art pixels that the picture trembles by. */
   private rattle = 0;
   /** 0 at a cut, 1 once the picture flows again. */
@@ -166,9 +213,12 @@ export class CameraRig {
   snap(s: CameraSubject): void {
     this.y = s.ground;
     this.base = s.average;
-    this.lead = this.slip = this.trauma = this.kick = this.kickV = this.blow = this.surge = this.surgeV = this.thrust = this.wary = this.from = this.done = this.slide = this.wideV = this.gain = this.keen = this.soar = 0;
+    this.lead = this.slip = this.trauma = this.kick = this.kickV = this.blow = this.surge = this.surgeV = this.thrust = this.wary = this.from = this.done = this.slide = this.wideV = this.gain = this.keen = this.soar = this.sunk = this.nearing = this.aside = 0;
+    this.flies = false;
+    this.high = s.y;
     this.opening = false;
-    this.used = this.swift = s.speed;
+    this.used = this.swift = this.pace = s.speed;
+    this.row = 0;
     this.rattle = 0;
     this.zoom = this.wide = 1;
     this.lastX = s.x;
@@ -185,7 +235,7 @@ export class CameraRig {
   }
 
   private mark(x: number): void {
-    this.wasX = x + this.lead + this.slide + this.slip - this.surge;
+    this.wasX = x + this.lead + this.slide + this.slip - this.surge - this.aside;
     this.wasY = this.y;
     this.wasBase = this.base;
   }
@@ -198,6 +248,11 @@ export class CameraRig {
   /** How high above its line somebody is, as a share of the picture. In a hole he counts as no deeper than it is going to look. */
   above(s: CameraSubject): number {
     return ((Math.max(s.y, s.ground - DEEP) - this.y) * PPM) / (this.viewH * this.wide);
+  }
+
+  /** The picture with the way in to somebody who has fallen: the same share of what is left in every moment, softly begun and softly ended. */
+  private in(zoom: number): number {
+    return zoom * clamp(PORTRAIT / zoom, AT_ONCE, 1) ** smoothstep(0, 1, this.nearing);
   }
 
   shake(amount: number): void {
@@ -220,6 +275,7 @@ export class CameraRig {
     this.slip = damp(this.slip, 0, 4.2, dt);
     if (Math.abs(this.slip) < 0.002) this.slip = 0;
 
+    this.nearing = clamp01(this.nearing + (this.close ? dt / COMES : -dt / LEAVES));
     const fast = smoothstep(10, 32, s.speed);
     // Most of what the picture shows more of lies in front of him.
     const past = ((this.anchorX - place(this.tall, this.swift)) * this.viewW * this.wide) / PPM;
@@ -232,42 +288,35 @@ export class CameraRig {
     const away = clamp((s.speed - this.used) * 0.12, -0.8, 1) + this.thrust * 2.4;
     this.surgeV += ((away - this.surge) * 81 - this.surgeV * 18) * dt;
     this.surge += this.surgeV * dt;
-    this.lead = Math.min(this.lead, Math.max(0, ((this.anchorX - EDGE) * this.viewW * this.wide) / PPM + this.surge));
+    this.lead = Math.min(this.lead, Math.max(0, ((this.anchorX - EDGE) * this.viewW * this.in(this.wide)) / PPM + this.surge));
 
     const height = Math.max(0, s.y - 1.2 - s.ground);
     // It draws back at take-off already, for the height the jump is going to reach.
     const top = height + (height > 0.4 && s.vy > 0 ? (s.vy * s.vy) / (2 * PHYSICS.gravity) : 0);
-    const race = 1 + (0.18 + 0.32 * this.tall) * fast + clamp01((top - 2.5) / 16) * 0.36 + (s.boosting ? 0.07 : 0) + s.wide;
-    // On a long flight it opens up until the hill he may land on is in the picture. Whoever sees it can choose.
-    const sight = ((s.reach + 3 - this.lead - this.slide) * PPM) / (this.viewW * (1 - this.anchorX));
-    const most = open(this.tall);
-    const road = Math.min(((lerp(this.swift, s.speed, SWING) * SIGHT + ROOM) * PPM) / this.viewW, smallest(this.tall));
-    // A big jump is the moment to look around: the city gets wider under him, until the road has him back.
-    this.soar = damp(this.soar, height > 1 ? clamp01((top - GRAND[0]) / (GRAND[1] - GRAND[0])) : 0, 3.5, dt);
-    const usual = Math.max(clamp(Math.max(Math.min(race, most - 0.12), sight), 1, most - 0.04), fast * (road + VISTA * this.soar)) * this.near;
-    this.keen = damp(this.keen, s.diving && height < 0.4 && s.vy < -1 ? 1 : 0, s.diving || s.reach > 0 ? 6 : 2.2, dt);
-    // Never so close that he could not see what comes.
-    const least = Math.min(((s.speed * KEEN - this.lead) * PPM) / (this.viewW * (1 - this.anchorX)), usual);
-    const wantZoom = lerp(usual, Math.max(usual * LEAN, least, 1), this.keen * fast);
-    // Road that is missing at this speed comes sooner than anything else.
-    const pull = Math.min(wantZoom, this.wide) < 0.97 ? 5 : wantZoom > this.wide ? 2.6 + 3.4 * fast * clamp01((road * (1 - this.keen) - this.wide) * 5) : s.diving ? 1.8 + 1.4 * this.keen : this.wide > most - 0.12 ? 1.8 : 0.85;
-    // It takes up speed as a hand on a lens does. Take-off, and every tap of the thumb in the air, would be a jolt otherwise.
-    this.wideV = damp(this.wideV, (wantZoom - this.wide) * pull, HAND, dt);
+    if (this.tall > 0) this.steady(s, fast, dt);
+    else this.jumps(s, fast, height, top, dt);
     this.wide += this.wideV * dt;
 
     this.makeRoom(s, dt);
     const behind = 8 - 4.4 * this.tall;
     const both = Math.min(((behind + this.need) * PPM) / this.viewW, widest(this.tall) - 0.02);
-    const shown = lerp(this.wide, Math.max(this.wide, both), this.wary);
+    const shown = this.in(lerp(this.wide, Math.max(this.wide, both), this.wary));
     this.slide = Math.max(0, (this.anchorX * this.viewW * shown) / PPM - behind - this.lead) * this.wary;
 
+    this.aside = (ASIDE * this.tall * smoothstep(0, 1, this.nearing) * this.viewW * shown) / PPM;
     const room = (this.viewH * shown) / PPM;
     const y = Math.max(s.y, s.ground - DEEP);
-    let want = height < 0.4 ? y - 1.2 + (s.ahead - (y - 1.2)) * 0.45 : s.ground + (s.ahead - s.ground) * 0.5 + height * lerp(0.35, 0.22, clamp01((top - 2) / 4));
-    want += clamp(s.vy, -14, 14) * 0.05;
+    const flies = height > 0.4;
+    if (flies && !this.flies) this.sinks = lerp(...SOARS, this.tall) * clamp01((Math.max(0, s.vy) ** 2 / (2 * PHYSICS.gravity) - REAL[0]) / (REAL[1] - REAL[0]));
+    // On the road again it comes back up to where it belongs.
+    this.sunk = flies ? Math.max(0, this.sunk + (y - this.high) * this.sinks) : damp(this.sunk, 0, 4, dt);
+    this.flies = flies;
+    this.high = y;
+    let want = y - 1.2 + (s.ahead - (y - 1.2)) * 0.45 - this.sunk;
     // Sit low enough to see the bottom of the next valley, but never so low that Sammy leaves the frame.
     want = Math.min(want, s.low - this.floor + room * (1 - this.anchorY));
-    const { up, down } = this.leash;
+    const { down } = this.leash;
+    const up = lerp(this.leash.up, Math.min(this.leash.up, HELD), smoothstep(0, 1, this.nearing));
     want = clamp(want, y - (room * up * 7) / 8, y + (room * down * 10) / 19);
     this.y = damp(this.y, want, 4.6, dt);
     this.y = clamp(this.y, y - room * up, y + room * down);
@@ -284,10 +333,43 @@ export class CameraRig {
 
     this.flow = Math.min(1, this.flow + dt * 3);
     const k = (PPM * this.flow) / dt;
-    this.vx = (s.x + this.lead + this.slide + this.slip - this.surge - this.wasX) * k;
+    this.vx = (s.x + this.lead + this.slide + this.slip - this.surge - this.aside - this.wasX) * k;
     this.vy = (this.y - this.wasY) * k;
     this.baseVy = (this.base - this.wasBase) * k;
     this.mark(s.x);
+  }
+
+  /** Held upright: one size for a whole row of hills. */
+  private steady(s: CameraSubject, fast: number, dt: number): void {
+    const faster = s.speed > this.pace;
+    this.row = faster ? ROW : this.row - dt;
+    if (faster || this.row <= 0) this.pace = damp(this.pace, s.speed, faster ? RISES : FADES, dt);
+    const metres = Math.max(STAGE[0] + this.pace * STAGE[1], ROOM + this.pace * AHEAD);
+    const want = lerp(1, Math.min((metres * PPM) / this.viewW, smallest(this.tall)), fast) * this.near + s.wide;
+    const least = ((s.speed * LEAST - this.lead) * PPM) / (this.viewW * (1 - this.anchorX));
+    // On the way to his locker and back it does not stroll.
+    const way = Math.min(want, this.wide) < 0.97 ? (want - this.wide) * 5 : clamp((want - this.wide) * 1.2, -BREATH * this.wide, (this.wide < least || s.wide > 0 ? GASP : BREATH) * this.wide);
+    this.wideV = damp(this.wideV, way, HAND, dt);
+  }
+
+  /** A wide picture has room for all of this: it opens for every jump until the place where he comes down is in it, and comes closer while he presses down a slope. */
+  private jumps(s: CameraSubject, fast: number, height: number, top: number, dt: number): void {
+    const race = 1 + 0.18 * fast + clamp01((top - 2.5) / 16) * 0.36 + (s.boosting ? 0.07 : 0) + s.wide;
+    // On a long flight it opens up until the hill he may land on is in the picture. Whoever sees it can choose.
+    const sight = ((s.reach + 3 - this.lead - this.slide) * PPM) / (this.viewW * (1 - this.anchorX));
+    const most = open(0);
+    const road = Math.min(((lerp(this.swift, s.speed, SWING) * SIGHT + ROOM) * PPM) / this.viewW, smallest(0));
+    // A big jump is the moment to look around: the city gets wider under him, until the road has him back.
+    this.soar = damp(this.soar, height > 1 ? clamp01((top - GRAND[0]) / (GRAND[1] - GRAND[0])) : 0, 3.5, dt);
+    const usual = Math.max(clamp(Math.max(Math.min(race, most - 0.12), sight), 1, most - 0.04), fast * (road + VISTA * this.soar)) * this.near;
+    this.keen = damp(this.keen, s.diving && height < 0.4 && s.vy < -1 ? 1 : 0, s.diving || s.reach > 0 ? 6 : 2.2, dt);
+    // Never so close that he could not see what comes.
+    const least = Math.min(((s.speed * KEEN - this.lead) * PPM) / (this.viewW * (1 - this.anchorX)), usual);
+    const want = lerp(usual, Math.max(usual * LEAN, least, 1), this.keen * fast);
+    // Road that is missing at this speed comes sooner than anything else.
+    const pull = Math.min(want, this.wide) < 0.97 ? 5 : want > this.wide ? 2.6 + 3.4 * fast * clamp01((road * (1 - this.keen) - this.wide) * 5) : s.diving ? 1.8 + 1.4 * this.keen : this.wide > most - 0.12 ? 1.8 : 0.85;
+    // It takes up speed as a hand on a lens does. Take-off, and every tap of the thumb in the air, would be a jolt otherwise.
+    this.wideV = damp(this.wideV, (want - this.wide) * pull, HAND, dt);
   }
 
   /**
@@ -338,7 +420,7 @@ export class CameraRig {
     const sy = (Math.sin(this.clock * 53.3 + 2) + Math.sin(this.clock * 41.1)) * 0.2 * t;
     // At the very top the road itself comes through: one art pixel, up and down, for as long as the wheels touch it.
     const rattle = Math.sin(this.clock * 97) * this.rattle * this.shakeScale;
-    this.px = (x + this.lead + this.slide + this.slip - this.surge + sx) * PPM;
+    this.px = (x + this.lead + this.slide + this.slip - this.surge - this.aside + sx) * PPM;
     this.py = (this.y + this.kick * this.shakeScale + sy) * PPM + rattle;
     this.basePy = this.base * PPM;
   }

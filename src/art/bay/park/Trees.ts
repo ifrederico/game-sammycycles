@@ -6,7 +6,7 @@ import { LEAVES, WOODS, bough, crown, frond, tidy, underCrown, type Cloud, type 
 /** Start, bend, end, thickness at both ends, root flare. */
 type Limb = readonly [Point, Point, Point, number, number, number?];
 
-interface Plan {
+export interface Plan {
   readonly w: number;
   readonly h: number;
   readonly seed: number;
@@ -17,7 +17,7 @@ interface Plan {
   readonly leaf?: number;
 }
 
-const grow = (p: Plan, wood: Wood, tones: Tones): Bitmap => {
+export const grow = (p: Plan, wood: Wood, tones: Tones): Bitmap => {
   const b = new Bitmap(p.w, p.h);
   for (const [p0, p1, p2, w0, w1, flare] of p.limbs) bough(b, p0, p1, p2, w0, w1, wood, flare);
   underCrown(b, p.shade);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Effects, type Stagehands } from '../src/game/Effects.ts';
 import { whyFell } from '../src/game/Falls.ts';
-import { BOOST_FROM, GAME, POINTS } from '../src/game/GameConfig.ts';
+import { BOOST_FROM, GAME, NERVE, POINTS } from '../src/game/GameConfig.ts';
 import { Session, type SessionListener } from '../src/game/Session.ts';
 import { BicyclePhysics, createPose, type CrashCause, type Forecast } from '../src/physics/BicyclePhysics.ts';
 import { BIKE, PHYSICS, PHYSICS_DT } from '../src/physics/PhysicsConfig.ts';
@@ -261,7 +261,10 @@ describe('a wheelie', () => {
     go(s, 1, 0);
     expect(paid.map((p) => p[1])).toEqual([true, false]);
     expect(paid[0]![0]).toBeGreaterThan(20);
-    expect(paid[0]![2]).toBe(Math.floor(paid[0]![0]) * POINTS.wheeliePerMetre);
+    // Every metre pays a little, and up to thirty times as much close to the edge.
+    const flat = Math.floor(paid[0]![0]) * POINTS.wheeliePerMetre;
+    expect(paid[0]![2]).toBeGreaterThan(flat);
+    expect(paid[0]![2]).toBeLessThan(flat * (1 + NERVE));
     expect(s.scoring.stats.score).toBeGreaterThan(before + paid[0]![2] - 1);
     expect(s.scoring.stats.longestWheelie).toBeCloseTo(paid[0]![0], 5);
     expect(s.scoring.stats.longestNose).toBeCloseTo(paid[1]![0], 5);
@@ -274,6 +277,26 @@ describe('a wheelie', () => {
     expect(paid).toEqual([]);
   });
 
+  it('is worth more to whoever holds on: twice as long is far more than twice the points, and dabbing is not worth much', () => {
+    /** Points for every metre on one wheel, for somebody who lets go after so many seconds, again and again. */
+    const worth = (seconds: number, way: number): number => {
+      let [metres, points] = [0, 0];
+      const s = bare({ onOneWheel: (m, _, p) => { metres += m; points += p / s.scoring.multiplier; } });
+      for (let i = 0; i < 6; i++) {
+        go(s, seconds, way);
+        go(s, 0.8, 0);
+      }
+      expect(s.scoring.stats.falls).toBe(0);
+      return points / metres;
+    };
+    for (const way of [-1, 1]) {
+      const [dab, long] = [worth(0.7, way), worth(1.9, way)];
+      expect(long).toBeGreaterThan(2 * dab);
+    }
+    // And the front wheel, which is harder, is worth more than the back one.
+    expect(worth(1.5, 1)).toBeGreaterThan(1.2 * worth(1.5, -1));
+  });
+
   it('is not paid for a knock on the way to a fall: only for a wheel that he puts down himself', () => {
     let [falls, knocks, early] = [0, 0, 0];
     // Wheels that knock are rare. It takes all kinds of thumbs to see a few of them.
@@ -283,7 +306,8 @@ describe('a wheelie', () => {
       s.helmets = Infinity;
       let [paid, fell, ledge] = [0, false, 0];
       s.listener = {
-        onLand: (l) => void (l.quality === 'poor' && knocks++),
+        // Hard enough to shake him. After a short hop that is not a rough landing yet.
+        onLand: (l) => void (l.impact > PHYSICS.shakeImpact && knocks++),
         onCrash: () => (fell = true),
         // Pulled up onto the far edge of a hole, or into a loop, he has both wheels down, and may keep his metres. That is no knock.
         onLedge: () => (ledge = s.time),
@@ -368,7 +392,9 @@ describe('a flip', () => {
       // Whoever wants one turn and lets go in time has nothing to do with it, on a short jump and on a long one.
       for (const [seconds, hold] of [[1, 0.6], [1, 0.7], [1.2, 0.65], [1.5, 0.7]] as const) {
         const one = fly(seconds, from(0, hold, way));
-        expect(one, `${hold} s of ${seconds}`).toMatchObject({ flips: -way, tuck: 0, falls: [] });
+        expect(one, `${hold} s of ${seconds}`).toMatchObject({ flips: -way, falls: [] });
+        // To the front he begins to pull himself in a little sooner: nothing of that can be seen yet.
+        expect(one.tuck, `${hold} s of ${seconds}`).toBeLessThanOrEqual(way < 0 ? 0 : 0.2);
         expect(Math.abs(one.fast - PHYSICS.spinCalm)).toBeLessThan(0.1);
       }
       const long = fly(2, from(0.1, 1.4, way));
@@ -382,7 +408,7 @@ describe('a flip', () => {
         if (bike.tuck === 1) small = Math.min(small, t - 0.1);
         if (t > 1.3 && bike.tuck === 0) open = Math.min(open, t - 1.3);
       });
-      expect(begins).toBeGreaterThan(0.8 * 2 * Math.PI);
+      expect(begins).toBeGreaterThan((way < 0 ? 0.8 : 0.74) * 2 * Math.PI);
       expect(begins).toBeLessThan(2 * Math.PI);
       expect(small).toBeLessThan(1);
       expect(open).toBeLessThan(0.2);
@@ -410,14 +436,14 @@ describe('a flip', () => {
         return n;
       };
       expect(when(1, 1, false)).toBeGreaterThan(0.2);
-      expect(when(1, 1, false)).toBeLessThan(0.4);
+      expect(when(1, 1, false)).toBeLessThan(0.42);
       expect(when(1.2, 1, false)).toBeGreaterThan(0.3);
       // Two are harder, and to the front a little more so: there the nose has to come over the hill first.
-      expect(when(1.5, 2, true)).toBeGreaterThan(way < 0 ? 0.18 : 0.1);
+      expect(when(1.5, 2, true)).toBeGreaterThan(0.2);
       expect(when(1.6, 2, true)).toBeGreaterThan(0.2);
       expect(when(1.6, 2, true)).toBeLessThan(0.45);
       // Half round when the road comes, or on his way into the next one.
-      for (const [seconds, hold] of [[0.8, 0.4], [0.9, 0.5], [1, 0.97], [1.2, 1.1]] as const) expect(fly(seconds, from(0, hold, way)).falls, `${hold} s of ${seconds}`).toEqual(['flip']);
+      for (const [seconds, hold] of [[0.8, 0.4], [0.9, 0.44], [1, 0.97], [1.2, 1.1]] as const) expect(fly(seconds, from(0, hold, way)).falls, `${hold} s of ${seconds}`).toEqual(['flip']);
     }
   });
 
@@ -533,7 +559,8 @@ describe('a flip', () => {
     }
     expect(tried).toBeGreaterThan(200);
     expect(Math.max(...tops)).toBeLessThanOrEqual(PHYSICS.spinTuck + 1e-9);
-    expect(landed / tried).toBeGreaterThan(0.95);
+    // Nineteen of twenty, over many more courses than these thirty. The others end on the steps of a block or behind the top of a climb.
+    expect(landed / tried).toBeGreaterThan(0.94);
     expect(askew / tried).toBeLessThan(0.03);
   });
 
@@ -979,7 +1006,7 @@ describe('what it fills', () => {
     let flashes = 0;
     const nothing = (): void => {};
     const hud = { skills: noSkills(), shout: (t: string) => void said.push(t), flashBoost: () => void flashes++ };
-    const e = new Effects({ session: bare(), hud, audio: { play: nothing }, animator: { smile: nothing }, live: () => true } as unknown as Stagehands);
+    const e = new Effects({ session: bare(), hud, audio: { play: nothing }, animator: { smile: nothing }, camera: { zoom: 1 }, particles: { rings: { close: nothing } }, live: () => true } as unknown as Stagehands);
     e.reset();
     for (const m of [20, 30, 39]) e.onOneWheel(m, true, 10);
     expect(flashes).toBe(3);

@@ -2,7 +2,9 @@ import { BIG, TINY, textWidth } from '../art/Font.ts';
 import { C } from '../art/Palette.ts';
 import type { Session } from '../game/Session.ts';
 import type { Press } from '../systems/Input.ts';
-import { KINDS, deed, type Goal, type Item, type Progress, type RideOutcome } from '../systems/Progression.ts';
+import type { RideStats } from '../systems/Scoring.ts';
+import { KINDS, deed, inUnits, type Goal, type Item, type Progress, type RideOutcome } from '../systems/Progression.ts';
+import { STAGES } from '../world/Stages.ts';
 import { encoreChips, encoreHint } from '../replay/EncoreUi.ts';
 import { clamp, clamp01 } from '../utils/Math.ts';
 import { howTo } from './Advice.ts';
@@ -13,6 +15,9 @@ import { modeBullet, routeMap } from './Screens.ts';
 import { DIM, EDGE, INK, START, grouped, type Ui } from './Ui.ts';
 
 const PAPERS = [C.taxi, C.red, C.mint, C.cyan, C.paper] as const;
+
+/** Seconds before which a thumb can still be at its work from the ride. */
+const READ = 1.2;
 
 type Button = 'again' | 'quit';
 /** From left to right. The first one is the big one, and what the space bar does. */
@@ -27,8 +32,8 @@ export const present = (i: Item, width: number): string => {
 /** The receipt: what the ride was worth, and one big reason to go again. */
 export class GameOver implements Screen {
   private readonly shell: Shell;
-  private outcome: RideOutcome = { best: false, bestBefore: 0 };
-  private goals: Goal[] = [];
+  private outcome: RideOutcome = { best: false, bestBefore: 0, points: 0, today: false };
+  private goals: readonly Goal[] = [];
   private nearest: Progress | null = null;
   private fell = '';
   private t = 0;
@@ -43,11 +48,13 @@ export class GameOver implements Screen {
   }
 
   /** `fell`: what his last fall was. */
-  show(outcome: RideOutcome, goals: Goal[], fell: string): void {
+  show(outcome: RideOutcome, goals: readonly Goal[], fell: string): void {
     this.outcome = outcome;
     this.fell = fell;
     this.goals = goals;
-    this.nearest = this.shell.progress.nearest(this.shell.session);
+    const { progress } = this.shell;
+    this.nearest = progress.nearest(this.shell.session);
+    if (this.nearest) progress.name(this.nearest);
     this.t = 0;
     this.row = 0;
   }
@@ -64,7 +71,7 @@ export class GameOver implements Screen {
   /** The result in one breath, for screen readers. */
   spoken(): string {
     const { stats } = this.shell.session.scoring;
-    return `Ride over. ${Math.floor(stats.distance)} meters. ${this.fell}.${this.outcome.best ? ' New best!' : ''} Press space to ride again.`;
+    return `Ride over. ${Math.floor(stats.distance)} meters. ${this.fell}.${this.outcome.best ? ' New best!' : this.outcome.points ? ' New best score!' : ''} Press space to ride again.`;
   }
 
   press(p: Press): void {
@@ -97,7 +104,8 @@ export class GameOver implements Screen {
     if (early || this.t < 0.3) return true;
     if (this.unwatch()) return true;
     if (id === 'watch' || id === 'picture') this.replay(id);
-    else this.act(id === 'quit' ? id : 'again');
+    // A thumb that has never stopped tapping wants to ride, whatever has come up under it. Any other finger means what it touches.
+    else this.act(id === 'quit' && !(this.shell.pumping && this.t < READ) ? id : 'again');
     return true;
   }
 
@@ -147,7 +155,10 @@ export class GameOver implements Screen {
     const { setup } = s;
     const { outcome } = this;
     const ease = brake(t - 0.1, 0.6);
-    const want = 206 + (this.goals.length ? 22 : 0) + (this.nearest ? 22 : 0);
+    // One thing won is enough: a trophy goes before the best of a place.
+    const place = this.goals.length ? null : (outcome.place ?? null);
+    const won = this.goals.length ? 22 : place ? 15 : 0;
+    const want = 206 + won + (this.nearest ? 22 : 0);
     const home = sidePlate(ui, 236, want);
     const box = rollIn(ui, home, t);
     const { x, y } = box;
@@ -189,10 +200,12 @@ export class GameOver implements Screen {
     // The verdict comes down when the last digit has stopped.
     const ly = by + 34;
     const verdict = board - 0.16 - (d - 1) * TIMING.flap;
-    const best = outcome.best && outcome.bestBefore > 0;
+    // Metres go first. A ride that has not come so far, and has more points than any other, is the best one all the same.
+    const far = outcome.best && outcome.bestBefore > 0;
+    const best = far || outcome.points > 0;
     // A phone lying on its side gets three columns. On the lowest ones there is not even a row for news left,
     // and it takes turns with the verdict.
-    const tight = box.h < 206 + (this.goals.length ? 18 : 0);
+    const tight = box.h < 206 + (won || this.nearest ? 18 : 0);
     // Each trophy tells twice: what it was for, then what it brought.
     const beat = Math.floor(this.t / 1.8);
     const goal = this.goals.length ? this.goals[(beat >> 1) % this.goals.length]! : null;
@@ -200,7 +213,7 @@ export class GameOver implements Screen {
     const last = y + box.h - 27;
     // The bicycle on the map wants some air above it, if there is any to spare.
     const low = sy + (tight ? 50 : 70);
-    const mapY = clamp(last - 18 - (this.goals.length ? 22 : 0) - (this.nearest ? 22 : 0), low, low + 3);
+    const mapY = clamp(last - 18 - won - (this.nearest ? 22 : 0), low, low + 3);
     const map = mapY + 15 < last;
     let ny = mapY + (map ? 18 : 0);
     const squeezed = ny + 19 > last;
@@ -217,10 +230,12 @@ export class GameOver implements Screen {
       ui.rect(mid - pw / 2 - k * 3 - 1, ly - 1 - k * 2, pw + k * 6 + 2, 20 + k * 4, INK);
       ui.rect(mid - pw / 2 - k * 3, ly - k * 2, pw + k * 6, 18 + k * 4, verdict < TIMING.land ? 0xffffff : C.taxi);
       ui.rect(mid - pw / 2, ly + 1, pw, 1, 0xffffff, 0.6);
-      const more = `+${grouped(Math.max(1, st.distance - outcome.bestBefore))} M`;
+      const more = far ? `+${grouped(Math.max(1, st.distance - outcome.bestBefore))} M` : `+${grouped(outcome.points)} PTS`;
+      const left = pw - textWidth(BIG, 'NEW BEST!') * 2;
       ui.type('NEW BEST!', mid - pw / 2 + 9, ly + 2, INK, 0, 2);
-      if (textWidth(BIG, 'NEW BEST!') * 2 + textWidth(BIG, more) + 26 <= pw) ui.type(more, mid + pw / 2 - 9, ly + 6, 0x8e2038, 2);
-      else ui.fine(more, mid + pw / 2 - 7, ly + 7, 0x8e2038, 2);
+      if (textWidth(BIG, more) + 26 <= left) ui.type(more, mid + pw / 2 - 9, ly + 6, 0x8e2038, 2);
+      // A million points on the narrowest phone are a million without the word.
+      else ui.fine(textWidth(TINY, more) + 20 <= left ? more : more.replace(' PTS', ''), mid + pw / 2 - 7, ly + 7, 0x8e2038, 2);
       // A light runs over it now and then.
       const run = ((this.t * 0.45) % 1) * (pw + 160) - 10;
       if (!ui.still && run < pw - 6) ui.rect(mid - pw / 2 + Math.max(0, run), ly, 6, 18, 0xffffff, 0.45);
@@ -229,8 +244,9 @@ export class GameOver implements Screen {
     } else if (outcome.bestBefore > 0) {
       // How much was missing says more than two numbers.
       const gap = outcome.bestBefore - st.distance;
-      const close = gap < 150;
-      ui.type(close ? `SO CLOSE! ${grouped(gap + 1)} M SHORT` : `BEST ${grouped(outcome.bestBefore)} M`, mid, ly, close ? C.taxi : 0xc6cde4, 1);
+      const close = gap < Math.max(150, outcome.bestBefore * 0.15);
+      const said = close ? `SO CLOSE! ${grouped(gap + 1)} M SHORT` : outcome.today ? 'BEST RIDE TODAY!' : `BEST ${grouped(outcome.bestBefore)} M`;
+      ui.type(said, mid, ly, close ? C.taxi : outcome.today ? C.mint : 0xc6cde4, 1);
       const w = box.w - 32;
       ui.rect(x + 15, ly + 11, w + 2, 5, INK);
       ui.rect(x + 16, ly + 12, w, 3, EDGE);
@@ -243,30 +259,37 @@ export class GameOver implements Screen {
     const speed = st.maxSpeed * (settings.mph ? 2.23694 : 3.6);
     // Three narrow columns have no room for the long words.
     const narrow = tight && box.w < 220;
-    const cells: [string, string][] = [
-      ['TOP SPEED', `${Math.floor(speed)} ${settings.mph ? 'MPH' : 'KM/H'}`],
-      [narrow ? 'BEST JUMP' : 'LONGEST JUMP', `${Math.floor(st.longestJump)} M`],
-      [narrow ? 'PERFECT' : 'PERFECT LANDINGS', String(st.perfects)],
-      [narrow ? 'BEST COMBO' : 'LONGEST COMBO', String(st.bestStreak)],
-      st.longestWheelie >= 10 ? [narrow ? 'WHEELIE' : 'LONGEST WHEELIE', `${Math.floor(st.longestWheelie)} M`] : ['STARS', String(st.stars)],
-      ['SCORE', grouped(st.score * ease)],
+    const cells: [label: string, value: string, what: keyof RideStats][] = [
+      // What all the numbers above his head were for.
+      ['SCORE', grouped(st.score * ease), 'score'],
+      ['TOP SPEED', `${Math.floor(speed)} ${settings.mph ? 'MPH' : 'KM/H'}`, 'maxSpeed'],
+      [narrow ? 'BEST JUMP' : 'LONGEST JUMP', `${Math.floor(st.longestJump)} M`, 'longestJump'],
+      [narrow ? 'PERFECT' : 'PERFECT LANDINGS', String(st.perfects), 'perfects'],
+      // The number he has seen, and the row that has made it.
+      narrow ? ['IN A ROW', String(st.bestStreak), 'bestStreak'] : [`COMBO ×${s.scoring.highest}`, `${st.bestStreak} IN A ROW`, 'bestStreak'],
+      st.longestWheelie >= 10 ? [narrow ? 'WHEELIE' : 'LONGEST WHEELIE', `${Math.floor(st.longestWheelie)} M`, 'longestWheelie'] : ['STARS', String(st.stars), 'stars'],
     ];
     const cols = tight ? 3 : 2;
     const col = Math.floor((box.w - 12) / cols);
-    cells.forEach(([label, value], i) => {
+    cells.forEach(([label, value, what], i) => {
       const late = t - 0.16 - i * TIMING.row;
       if (late < 0) return;
       const cxp = x + 13 + (i % cols) * col + Math.round((1 - brake(late, TIMING.rowIn)) * 24);
       const cy = sy + Math.floor(i / cols) * 20;
       // A very low window has room for the first row only, or for none.
       if (cy + 15 > last) return;
+      // More than ever before is worth its color, also in a ride that ends early.
+      const record = this.shell.progress.record(what, st[what]);
       ui.fine(label, cxp, cy, DIM);
-      ui.type(value, cxp, cy + 7, C.paper);
+      ui.type(value, cxp, cy + 7, record ? C.taxi : C.paper);
+      // Where there is no room for the word, the color says it.
+      const end = textWidth(BIG, value) + 4;
+      if (record && !narrow && end + textWidth(TINY, 'RECORD') + 4 <= col) ui.fine('RECORD', cxp + end, cy + 9, C.mint);
     });
     if (map) routeMap(ui, x + 16, mapY, box.w - 32, s.stage, s.cycle, setup.stage);
     // Something won and something almost won. Where there is no room for both, they take turns.
     const near = this.nearest;
-    const turns = goal !== null && near !== null && ny + 41 > last;
+    const turns = won > 0 && near !== null && ny + won + 19 > last;
     const second = turns && Math.floor(this.t / 2.4) % 2 === 1;
     if (goal && !squeezed && !second) {
       const gift = this.shell.progress.gifts(goal)[0];
@@ -276,6 +299,16 @@ export class GameOver implements Screen {
       ui.fine(gift && beat % 2 ? present(gift, box.w - 34) : deed(goal, settings.mph), x + 27, ny + 11, C.mint);
       if (this.goals.length > 1) ui.fine(`${((beat >> 1) % this.goals.length) + 1}/${this.goals.length}`, x + box.w - 11, ny + 3, 0xb4bdd8, 2);
       ny += 22;
+    }
+    if (place && !second && ny + 12 <= last) {
+      ui.rect(x + 6, ny, box.w - 12, 12, 0x26335c);
+      const what = `${STAGES[place.stage]!.name}: ${inUnits(place.words, settings.mph)}`;
+      const by = inUnits(place.by, settings.mph);
+      // On the narrowest phones they take turns.
+      const both = textWidth(TINY, what) + textWidth(TINY, by) + 28 <= box.w;
+      if (both || !(beat % 2)) ui.fine(what, x + 11, ny + 3, place.beaten ? C.taxi : C.paper);
+      if (both || beat % 2) ui.fine(by, x + box.w - 11, ny + 3, place.beaten ? C.mint : C.peach, 2);
+      ny += won;
     }
     if (near && (!turns || second) && ny + 19 <= last) {
       // One bar, almost full.

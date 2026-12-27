@@ -3,12 +3,14 @@ import { BIKE, PHYSICS, PHYSICS_DT } from '../physics/PhysicsConfig.ts';
 import type { LoopTrack, Platform } from '../physics/TerrainPhysics.ts';
 import { Autopilot } from '../player/Autopilot.ts';
 import { Scout } from '../player/Scout.ts';
-import { Scoring } from '../systems/Scoring.ts';
+import { MARKS, noMarks } from '../systems/Places.ts';
+import { Scoring, type RideStats } from '../systems/Scoring.ts';
 import { TerrainGenerator } from '../world/TerrainGenerator.ts';
 import { smoothstep } from '../utils/Math.ts';
+import { Finder } from '../world/Finder.ts';
 import { Track, hillsBetween, type Pickup } from '../world/Track.ts';
 import { EASY, curveDifficulty, paceAt } from './Difficulty.ts';
-import { BOOST_FROM, GAME, POINTS } from './GameConfig.ts';
+import { BOOST_FROM, GAME, NERVE, POINTS, SHOT } from './GameConfig.ts';
 import type { RideSetup } from './GameModes.ts';
 
 /** Metres of level road before the start of somebody's very first ride: a second and a half more, to read one line. */
@@ -20,6 +22,8 @@ export type RidePhase = 'riding' | 'down' | 'over';
 export interface SessionListener {
   onTakeoff?(): void;
   onHop?(strength: number): void;
+  /** He let go right in the bottom of a valley and pushed off with the hill: 1 is exact. */
+  onPush?(strength: number): void;
   onLand?(l: Landing, streak: number, raised: boolean, hills: number): void;
   onComboLost?(streak: number): void;
   onBounce?(p: Platform, speed: number): void;
@@ -28,6 +32,8 @@ export interface SessionListener {
   onCrash?(cause: CrashCause): void;
   onRemount?(fromX: number): void;
   onHelmet?(count: number): void;
+  /** The helmet of the last ride has come back to him. `points`: what it was worth, 0 if it hangs in the row again. */
+  onFound?(points: number): void;
   onStage?(stage: number, cycle: number): void;
   onBest?(): void;
   onRoute?(p: Platform): void;
@@ -53,6 +59,8 @@ export class Session implements RideListener {
   bike = new BicyclePhysics();
   readonly scoring = new Scoring();
   readonly pose = createPose();
+  /** Waits with the helmet of the last ride. */
+  readonly finder = new Finder();
   readonly input: RideInput = { dive: false, lean: 0, boost: false };
   /** Grows the hills. */
   gen!: TerrainGenerator;
@@ -71,24 +79,36 @@ export class Session implements RideListener {
   overTime = 0;
   bestPassed = false;
   time = 0;
+  /** Helmets that the row has brought back in this ride, and where in the row the way to the next one has begun. */
+  mended = 0;
+  since = 0;
 
   private pilot = new Autopilot();
   private ticks = 0;
   /** When he got up last. */
-  private upAt = -9;
   /** Metres he has come without his bicycle under him in this ride, and where he lost it. */
   slid = 0;
   private fellAt = 0;
   /** Metres on one wheel a step ago, and on which. */
   private wheeled = 0;
+  /** The same metres, each weighed with how close he was to going over (0..1, squared). */
+  private nerve = 0;
   private onBack = true;
   private wasBoosting = false;
+  /** When the boost was lit last. */
+  private litAt = 0;
+  /** Whether anybody has pressed anything in this ride. The tap that has started it does not count. */
+  touched = false;
+  /** This jump began, or the one he has just landed had begun, with the boost lit on the ramp. */
+  shot = false;
   private pilotMood = 0;
   /** Tricks on the title street: seconds until the next one, seconds left of this one, and how many there were. */
   private readonly scout = new Scout();
   private trickIn = 0;
   private trickFor = 0;
   private tricks = 0;
+  /** The most of what counts in each neighborhood, in this ride. */
+  readonly marks = noMarks();
   /** After the last fall Sammy gets up and waits. */
   private parked = false;
   /** Sammy stops for a while, as soon as the road allows it. For the menus. */
@@ -101,6 +121,7 @@ export class Session implements RideListener {
     this.gen = new TerrainGenerator(this.track, { seed: setup.seed, startStage: setup.stage, intro: setup.intro, stay: setup.stay, first: setup.first, difficulty: setup.auto ? EASY : curveDifficulty });
     this.gen.update(0, true);
     this.scoring.reset();
+    this.marks.fill(0);
     this.bike = new BicyclePhysics();
     this.pilot = new Autopilot();
     this.pilotMood = this.trickFor = this.tricks = 0;
@@ -108,7 +129,7 @@ export class Session implements RideListener {
     this.bike.listener = this;
     this.bike.boostEnergy = setup.auto ? 0 : 0.25;
     this.bike.safeTime = 0;
-    this.bike.spawn(this.track, setup.first ? -RUN_UP : 0, PHYSICS.startSpeed);
+    this.bike.spawn(this.track, setup.first ? -RUN_UP : 0, setup.intro ? PHYSICS.startSpeed : PHYSICS.rollSpeed);
     this.phase = 'riding';
     this.helmets = GAME.helmets;
     this.stage = setup.stage;
@@ -116,10 +137,10 @@ export class Session implements RideListener {
     this.border = this.track.legs[0]!.x0;
     this.overTime = this.time = 0;
     this.bestPassed = setup.best <= 50;
+    this.finder.reset(setup.lost ?? 0);
     this.ticks = 0;
-    this.upAt = -9;
-    this.wheeled = this.slid = 0;
-    this.wasBoosting = false;
+    this.wheeled = this.nerve = this.slid = this.mended = this.since = 0;
+    this.wasBoosting = this.shot = this.touched = false;
     this.input.dive = this.input.boost = false;
     this.input.lean = 0;
     this.parked = this.halt = false;
@@ -144,9 +165,9 @@ export class Session implements RideListener {
     return this.phase === 'riding' ? smoothstep(PHYSICS.dangerFrom, PHYSICS.dangerFull, this.speed) : 0;
   }
 
-  /** He is back on the bicycle, but only just. */
-  get fresh(): boolean {
-    return this.phase === 'riding' && this.time - this.upAt < GAME.safeSeconds;
+  /** The row that brings the next helmet back. Each one it has brought makes the way to the next one longer, so that every ride has an end. */
+  get goal(): number {
+    return this.since + GAME.mendRow * 3 ** this.mended;
   }
 
   /** By how much more of the street the picture has to show than usual: all of a loop. */
@@ -176,6 +197,8 @@ export class Session implements RideListener {
       if (this.halt && this.canStop()) input = STANDING;
     }
 
+    if (this.time > 1 && (input.dive || input.boost || input.lean)) this.touched = true;
+    const flying = bike.mode === 'air';
     bike.step(input, track, dt * this.pace);
     if (++this.ticks % 2 === 0) {
       this.gen.update(bike.cx);
@@ -195,14 +218,18 @@ export class Session implements RideListener {
     if (this.phase !== 'down') {
       this.pickups();
       if (bike.mode !== 'crash') scoring.travel(Math.max(0, bike.cx - this.slid), this.speed, dt);
+      if (this.phase === 'riding' && bike.mode !== 'crash') this.mark('maxSpeed', this.speed, bike.cx);
       this.oneWheel();
       if (bike.boosting !== this.wasBoosting) {
         this.wasBoosting = bike.boosting;
+        if (bike.boosting) this.litAt = this.time;
         if (bike.boosting && this.phase === 'riding') scoring.stats.boosts++;
         this.listener.onBoost?.(bike.boosting);
       }
     }
+    if (bike.mode === 'air' && !flying) this.shot = bike.boosting && this.time - this.litAt < SHOT;
     for (const p of track.pickups) if (p.taken) p.t += dt;
+    if (this.finder.step(bike, track, this.slid, setup.best, this.phase === 'riding', dt)) this.found();
 
     if (!this.bestPassed && this.phase === 'riding' && scoring.stats.distance > setup.best) {
       this.bestPassed = true;
@@ -291,9 +318,8 @@ export class Session implements RideListener {
         s.pizzas++;
         scoring.add(POINTS.pizza);
       } else if (p.kind === 'bell') {
-        s.bells++;
-        scoring.add(POINTS.bell);
-        this.mend();
+        scoring.bell();
+        this.fill();
       } else {
         s.postcards++;
         scoring.add(POINTS.postcard);
@@ -302,11 +328,29 @@ export class Session implements RideListener {
     }
   }
 
-  /** Only what is beautiful brings a helmet back: a long chain of perfect landings, or a golden bell. Those hang on roofs and scaffolds, where one has to fly to. */
-  private mend(): void {
-    if (this.helmets >= GAME.helmets) return;
+  /** With all of them on it is worth points, like something one finds on a roof. */
+  private found(): void {
+    // A ride that is decided stays decided.
+    if (this.helmets <= 0) return;
+    const spare = this.helmets < GAME.helmets;
+    this.listener.onFound?.(spare ? 0 : this.scoring.add(POINTS.helmet));
+    this.mend();
+  }
+
+  /** Is the row full? Then it brings a helmet back, and that is the only thing besides the neighbor that does. With three on it goes on from there all the same. */
+  private fill(): void {
+    const { goal } = this;
+    if (this.scoring.streak < goal) return;
+    if (this.mend()) this.mended++;
+    this.since = goal;
+  }
+
+  /** False if he has all of them. */
+  private mend(): boolean {
+    if (this.helmets >= GAME.helmets) return false;
     this.helmets++;
     this.listener.onHelmet?.(this.helmets);
+    return true;
   }
 
   private oneWheel(): void {
@@ -315,14 +359,15 @@ export class Session implements RideListener {
     if (more < 0) this.payWheel();
     // While he is up there, every metre goes into the tank. A fire that burns eats half of it: with enough speed it would never go out.
     else if (this.phase === 'riding') bike.addBoost(more * (bike.tip > 0 ? BOOST_FROM.wheelie : BOOST_FROM.nose) * (bike.boosting ? 0.5 : 1));
+    if (more > 0) this.nerve += more * bike.teeter ** 2;
     this.wheeled = bike.oneWheel;
     if (bike.tip !== 0) this.onBack = bike.tip > 0;
   }
 
-  /** Riding on one wheel is paid by the metre, once the other one is down again. */
+  /** Riding on one wheel is paid by the metre, once the other one is down again: a little for being up there, and much more for every metre close to the edge. */
   private payWheel(): void {
-    const { scoring, wheeled, onBack } = this;
-    this.wheeled = 0;
+    const { scoring, wheeled, nerve, onBack } = this;
+    this.wheeled = this.nerve = 0;
     if (wheeled <= 5 || this.phase !== 'riding') return;
     const s = scoring.stats;
     if (onBack) {
@@ -332,7 +377,7 @@ export class Session implements RideListener {
       s.nose += wheeled;
       s.longestNose = Math.max(s.longestNose, wheeled);
     }
-    const points = scoring.add(Math.floor(wheeled) * (onBack ? POINTS.wheeliePerMetre : POINTS.nosePerMetre));
+    const points = scoring.add(Math.floor(wheeled + NERVE * nerve) * (onBack ? POINTS.wheeliePerMetre : POINTS.nosePerMetre));
     this.listener.onOneWheel?.(wheeled, onBack, points);
   }
 
@@ -350,7 +395,6 @@ export class Session implements RideListener {
     bike.spawn(track, track.safeSpot(bike.cx + 1), GAME.remountSpeed);
     bike.spurt = true;
     bike.safeTime = this.cycle === 0 ? GAME.spareSeconds : GAME.safeSeconds;
-    this.upAt = this.time;
     this.phase = 'riding';
     this.listener.onRemount?.(from);
   }
@@ -365,22 +409,39 @@ export class Session implements RideListener {
     this.listener.onHop?.(strength);
   }
 
+  onPush(_b: BicyclePhysics, strength: number): void {
+    this.listener.onPush?.(strength);
+  }
+
+  private mark(what: keyof RideStats, value: number, x: number): void {
+    const { stage } = this.track.legAt(x);
+    if (MARKS[stage] === what) this.marks[stage] = Math.max(this.marks[stage]!, value);
+  }
+
   onLand(bike: BicyclePhysics, l: Landing): void {
     if (l.airtime < 0.16) return;
     const { scoring } = this;
     const counts = this.phase === 'riding';
     const hills = l.airtime > 0.5 ? hillsBetween(this.track.ground, l.x - l.distance, l.x) : 0;
-    const row = Math.floor(scoring.streak / GAME.mendRow);
-    const raised = counts && scoring.land(l, hills);
-    if (Math.floor(scoring.streak / GAME.mendRow) > row) this.mend();
+    const raised = counts && scoring.land(l, hills, this.shot);
+    if (counts && l.airtime > 0.35) {
+      // It belongs to the place where he took off.
+      const from = l.x - l.distance;
+      this.mark('longestJump', l.distance, from);
+      this.mark('highestJump', l.height, from);
+      this.mark('bestStreak', scoring.streak, from);
+    }
+    const turns = Math.abs(l.flips);
+    this.fill();
     if (l.quality === 'perfect') bike.addBoost(BOOST_FROM.perfect);
-    if (l.flips !== 0 && l.quality !== 'poor') bike.addBoost(BOOST_FROM.flip * Math.abs(l.flips));
-    if (counts && l.quality === 'poor') this.loseCombo();
+    if (turns > 0 && l.quality !== 'poor') bike.addBoost(BOOST_FROM.flip * turns);
+    if (counts && l.quality === 'poor') this.loseCombo(turns > 0);
     this.listener.onLand?.(l, scoring.streak, raised, hills);
   }
 
-  private loseCombo(): void {
-    const lost = this.scoring.breakCombo();
+  private loseCombo(dared = false): void {
+    const lost = this.scoring.breakCombo(dared);
+    if (this.scoring.streak < this.since) this.since = 0;
     if (lost >= 2) this.listener.onComboLost?.(lost);
   }
 
@@ -406,7 +467,7 @@ export class Session implements RideListener {
   }
 
   onCrash(_b: BicyclePhysics, cause: CrashCause): void {
-    this.wheeled = 0;
+    this.wheeled = this.nerve = 0;
     // A ride that is decided cannot be lost, or brought back to life.
     if (this.phase !== 'riding') return;
     this.scoring.fall();
@@ -441,6 +502,7 @@ export class Session implements RideListener {
     if (this.phase === 'riding') {
       this.scoring.stats.loops++;
       this.scoring.style(POINTS.loop);
+      this.fill();
     }
     bike.addBoost(BOOST_FROM.loop);
     this.listener.onLoop?.(l, true);

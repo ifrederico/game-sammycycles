@@ -11,6 +11,8 @@ import type { Sized } from './Sizes.ts';
 export const INK = 0x141a30;
 /** What somebody in the shade of a house is multiplied with. */
 const SHADY = 0xb4b2d0;
+/** A quarter of the way along the street on which somebody gets into the shade. */
+const LONG = 0.55;
 /** Metres above his wheels where somebody's hips end: the low sun lies on what is above. */
 export const HIPS = 1.05;
 /** Metres of shade on the ground per metre of house. */
@@ -27,6 +29,8 @@ export class Stage {
   h = 473;
   /** Seconds of city life. */
   time = 0;
+  /** And those since the last picture, next to none while a blow holds it. */
+  dt = 0;
   calm = false;
   /** How far into the sunset the ride has come, 0..1, and how much of everybody is a mere silhouette. */
   sunset = 0;
@@ -37,6 +41,8 @@ export class Stage {
   sunX = 0;
   /** How much of the sun falls on the street, from the left. */
   sunny = 0;
+  /** It has rained. */
+  wet = false;
   private house = 0;
 
   constructor(atlas: Atlas) {
@@ -84,9 +90,17 @@ export class Stage {
     return this.sunny > 0.05 && x < this.shadeEnd(z);
   }
 
+  /** How much of somebody lies in the shade, 0..1. It comes over him from front to back, or it would be a switch. */
+  shaded(x: number, z: number): number {
+    if (this.sunny <= 0.05) return 0;
+    let n = 0;
+    for (let k = -1.5; k < 2; k++) if (x < this.shadeEnd(z + k * LONG)) n++;
+    return n / 4;
+  }
+
   /** The pen for whatever stands there: lit or in the shade, a little lost in the haze, `seen` 0..1. `up`: for a rider, how high above the road he is. The low sun lies on him from the hips upwards. */
   pen(x: number, z: number, seen: number, up = -1): void {
-    this.b.pen().fog(this.haze(z - this.lens.z) * 0.8).figure().glow(up < 0 ? 0 : this.lens.Y(up + HIPS, z) / this.h).seed(254 * this.rim(x, z)).ink(this.inShade(x, z) ? SHADY : 0xffffff, seen);
+    this.b.pen().fog(this.haze(z - this.lens.z) * 0.8).figure().glow(up < 0 ? 0 : this.lens.Y(up + HIPS, z) / this.h).seed(254 * this.rim(x, z)).ink(between(0xffffff, SHADY, this.shaded(x, z)), seen).stands(this.lens.Y(0, z));
   }
 
   /** A drawing with its anchor at a point of the picture, `k` times its size. Nothing below the row `hem` is shown. */
@@ -103,6 +117,14 @@ export class Stage {
     while (n + 1 < a.levels.length && a.levels[n + 1]!.w >= w * 0.98) n++;
     const s = a.levels[n]!;
     this.b.patch(l, t, l + w, t, l + w, t + show, l, t + show, flip ? s.u + s.w : s.u, s.v, flip ? s.u : s.u + s.w, s.v + (s.h * show) / h);
+  }
+
+  /** The same, turned round its anchor by so many radians, against the clock. */
+  turn(a: Sized, x: number, y: number, k: number, flip: boolean, by: number): void {
+    let n = 0;
+    while (n + 1 < a.levels.length && a.levels[n + 1]!.w >= a.w * k * 0.98) n++;
+    const s = a.levels[n]!;
+    this.b.spin(s, Math.round(x), Math.round(y), by, (k * a.w) / s.w, flip);
   }
 
   /** As long as nobody has drawn it. */

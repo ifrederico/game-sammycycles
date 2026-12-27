@@ -15,7 +15,8 @@ import { DRESSING, type Dressing, type Mix } from './Neighborhoods.ts';
 import type { Spots } from '../systems/StreetSound.ts';
 import { STAGES } from './Stages.ts';
 import type { Track } from './Track.ts';
-import { drawVehicle } from './Vehicle.ts';
+import { sway } from './Sway.ts';
+import { drawVehicle, rests, stance } from './Vehicle.ts';
 
 export const DOGS: readonly string[] = ['dog', 'corgi', 'poodle'];
 
@@ -57,6 +58,12 @@ interface Walker {
   seen?: number;
   passed?: number;
   held?: number;
+  /** Seconds since Sammy came off in front of them, and since he is up again. Undefined: nothing has happened. */
+  shock?: number;
+  relief?: number;
+  /** A jump aside: seconds since it began, and pixels to where they come down. */
+  leap?: number;
+  by?: number;
 }
 
 interface Slot {
@@ -75,7 +82,15 @@ interface Slot {
 
 /** Seconds that people stop for Sammy. */
 const LOOK = 2.6;
-const TREE = /^tree/;
+/** Pixels from which they see him fall, seconds until they take their hands down again, and seconds that they are glad when he is back on his bicycle. */
+const SEES = 190;
+const SHOCK = 2.4;
+const RELIEF = 1.4;
+/** Whoever would be behind him where he comes to rest gets out of the way with one jump: seconds, and how high. */
+const LEAP = 0.36;
+const HIGH = 9;
+/** Whatever has a crown for the wind. The boughs of a redwood are too short for it. */
+const TREE = /^(tree|palm|pk-(cypress|gum|palm))/;
 
 /** They do not stay; they come through. */
 const FAST = /^(jogger|rider)/;
@@ -142,6 +157,11 @@ export const slantingBand = (r: Renderer, track: Track, x0: number, x1: number, 
 
 /** Lamps and shop windows never let anybody on the pavement disappear into the night. */
 export const LAMPLIT = 0.68;
+/** Pixels above the road where somebody stands in front of everybody else, and pixels of pavement on either side that are his alone. */
+export const KERB = 13;
+const ELBOWS = 40;
+/** Half a parked car. */
+const CAR = 34;
 
 const pick = (rng: Rng, mix: Mix): string => rng.weighted(mix, (m) => m[1])[0];
 
@@ -153,6 +173,8 @@ export class StreetProps {
   /** World x of a jump worth cheering for, and how much longer to cheer. */
   private cheerX = 0;
   private cheerFor = 0;
+  /** Where Sammy was a moment ago, in street pixels. */
+  private was = NaN;
 
   constructor(atlas: Atlas) {
     this.atlas = atlas;
@@ -163,8 +185,8 @@ export class StreetProps {
 
   /** Where Sammy is, in street pixels. */
   riderX = 0;
-  /** 0 while he rides, 1 when he has come to a stop for good. */
-  standing = 0;
+  /** Where everybody and everything else makes room for somebody, in street pixels. NaN if nobody needs it. */
+  room = NaN;
   /** How much people keep of their own colours tonight. */
   lamplit = 0;
   /** Knows where the view over the lake is. */
@@ -178,7 +200,8 @@ export class StreetProps {
   reset(seed: number): void {
     this.seed = seed;
     this.slots.clear();
-    this.cheerFor = this.standing = 0;
+    this.cheerFor = 0;
+    this.was = NaN;
   }
 
   /** People near `x` throw their arms up. */
@@ -193,16 +216,60 @@ export class StreetProps {
     const { bike, track } = s;
     const k = Math.floor(bike.cx / SLOT);
     const close = !bike.under && bike.cy - track.ground.y(bike.cx) < 6;
+    const rider = bike.cx * PPM;
+    const down = bike.mode === 'crash' && close;
+    // Where he is going to lie in a moment.
+    const rest = rider + (dt > 0 && Math.abs(rider - this.was) < 40 ? ((rider - this.was) / dt) * 0.2 : 0);
+    const slow = Math.abs(rest - rider) < 16;
+    this.was = rider;
     for (let q = k - 5; q <= k + 5; q++) {
       const slot = this.slots.get(q);
       if (!slot) continue;
-      for (const w of slot.walkers) this.notice(w, dt, bike.cx * PPM, close ? bike.speed : 0);
+      for (const w of slot.walkers) {
+        if (!w.family.startsWith('ped')) continue;
+        this.startle(w, dt, rider, rest, down, slow, track);
+        if (w.shock === undefined) this.notice(w, dt, rider, close ? bike.speed : 0);
+      }
     }
+  }
+
+  /** He has come off: hands go up, and whoever is behind the place where he ends up jumps clear of it. When he is back on his bicycle they are glad. */
+  private startle(w: Walker, dt: number, rider: number, rest: number, down: boolean, slow: boolean, track: Track): void {
+    if (w.leap !== undefined && (w.leap += dt) >= LEAP) {
+      w.x += w.by!;
+      w.leap = undefined;
+    }
+    const { wx } = this.stroll(w, this.time);
+    // One after the other, as people are.
+    if (down && w.relief === undefined && w.shock === undefined && Math.abs(wx - rider) < SEES) w.shock = -(w.seed % 6) * 0.05;
+    if (w.shock === undefined) return;
+    w.shock += dt;
+    w.held = (w.held ?? 0) + dt;
+    if (down) w.relief = undefined;
+    else if ((w.relief = (w.relief ?? 0) + dt) > RELIEF) {
+      w.shock = w.relief = undefined;
+      return;
+    }
+    if (!down || !slow || w.leap !== undefined || w.shock < 0 || Math.abs(wx - rest) >= ELBOWS) return;
+    // To the side they are on, unless there is a hole or somebody else.
+    const side = wx < rest ? -1 : 1;
+    for (const s of [side, -side]) {
+      const to = rest + s * (ELBOWS + 5 + (w.seed % 7));
+      if (track.ground.isGap(to / PPM - 1) || track.ground.isGap(to / PPM + 1) || this.taken(w, to)) continue;
+      [w.leap, w.by] = [0, Math.round(to - wx)];
+      return;
+    }
+  }
+
+  /** Whether somebody else stands where one of them wants to jump. */
+  private taken(w: Walker, x: number): boolean {
+    const k = Math.floor(x / PPM / SLOT);
+    for (let q = k - 2; q <= k + 2; q++) for (const o of this.slots.get(q)?.walkers ?? []) if (o !== w && Math.abs(this.stroll(o, this.time).wx + (o.leap === undefined ? 0 : o.by!) - x) < 24) return true;
+    return false;
   }
 
   /** Heads turn when somebody comes flying along the kerb: they stop, jump back as he shoots past, and look after him. */
   private notice(w: Walker, dt: number, rider: number, speed: number): void {
-    if (!w.family.startsWith('ped')) return;
     const ahead = this.stroll(w, this.time).wx - rider;
     if (w.seen === undefined) {
       if (speed > 11 && ahead > 0 && ahead < speed * PPM * 0.6) {
@@ -273,14 +340,15 @@ export class StreetProps {
       }
     } else if (d.trees.length && rng.chance(d.treeChance) && !busy) {
       const at = this.beside(x + 1.8, 60, housed, track);
-      const p = this.prop(rng.pick(d.trees), at, 15, rng);
+      // In turns, so that no tree stands beside its twin.
+      const p = this.prop(d.trees[Math.abs(k) % d.trees.length]!, at, 15, rng);
       if (p && this.solid(track, at, 1)) slot.props.push(p);
     }
 
     const total = d.people.reduce((n, m) => n + m[1], 0) || 1;
     const fast = d.people.filter((m) => FAST.test(m[0]));
     const quick = fast.reduce((n, m) => n + m[1], 0) / total;
-    if (k % 4 === 0 && fast.length && rng.chance(Math.min(0.7, d.crowd * 3 * quick))) this.passer(slot, k, fast, track, rng);
+    if (k % 8 === 0 && fast.length && rng.chance(Math.min(0.7, d.crowd * 3 * quick))) this.passer(slot, k, fast, track, rng);
 
     // One place, one thing: somebody with a beat of their own, somebody with a stall, or something parked.
     // That keeps a full street readable. Every now and then a place is twice as wide.
@@ -294,7 +362,8 @@ export class StreetProps {
       for (let q = k - ROW; q <= k + ROW; q++) known.add(this.slots.get(q)?.parked?.name ?? '');
       const fresh = d.parked.filter((m) => !known.has(m[0]));
       const p = this.prop(pick(rng, fresh.length ? fresh : d.parked), (a + z) / 2 / PPM, 14, rng);
-      if (p && this.frame(p, 0).w <= z - a + 4 && Math.abs(track.ground.slope(p.x / PPM)) < 0.3) {
+      // A car needs road that is straight under all of it. How steep it is does not matter here: that is what the handbrake is for.
+      if (p && this.frame(p, 0).w <= z - a + 4 && rests((q) => track.ground.y(q / PPM) * PPM, p.x, CAR * 0.6, this.frame(p, 0).w / 2, 1.8)) {
         slot.parked = p;
         slot.from = a;
         slot.to = z;
@@ -436,6 +505,7 @@ export class StreetProps {
   }
 
   private place(r: Renderer, track: Track, p: Prop, time: number, fog: number): void {
+    if (Math.abs(p.x - this.room) < ELBOWS) return;
     const l = r.layers.street;
     const x = l.X(p.x);
     if (x < -90 || x > r.viewW + 90) return;
@@ -444,32 +514,12 @@ export class StreetProps {
     if (p.lift < 24 || p.pale) this.contact(r, x, y, /^(tree|lamp)/.test(p.name) ? 5 : Math.min(20, art.w * 0.46), track.ground.slope(p.x / PPM));
     if (p.anim) r.batch.pen().fog(fog * 0.5).glow(this.lamplit).seed(p.seed).figure();
     else r.batch.pen().fog(fog).seed(p.seed).outdoors();
-    if (this.nature && !p.anim && TREE.test(p.name)) this.sway(r, p, art, x, y);
+    if (this.nature && !p.anim && TREE.test(p.name)) sway(r.batch, this.nature.wind, art, x, y, p.x, p.seed, p.flip, p.lift > 22 ? 0.6 : 1);
     else r.batch.sprite(art, x, y, p.flip);
   }
 
-  /** Pushes the upper rows of a tree over: whole pixels, in a few steps. */
-  private sway(r: Renderer, p: Prop, s: Sprite, x: number, y: number): void {
-    const b = r.batch;
-    const { wind } = this.nature!;
-    // Trees further back feel less of it.
-    const lean = wind.lean(p.x / PPM) * 0.28 * (p.lift > 22 ? 0.6 : 1);
-    const top = Math.round(y) - s.ay;
-    const left = Math.round(x) - (p.flip ? s.w - 1 - s.ax : s.ax);
-    const step = 6;
-    for (let v = 0; v < s.h; v += step) {
-      const h = Math.min(step, s.h - v);
-      const up = 1 - (v + h) / s.h;
-      // A shiver runs through the crown when it is really blowing.
-      const shake = Math.abs(lean) > 0.9 ? Math.sin(wind.time * 11 + v * 0.35 + p.seed) * 0.5 : 0;
-      const d = clamp(Math.round((lean + shake) * up * up * 1.5), -5, 5);
-      const u = p.flip ? s.u + s.w : s.u;
-      b.patch(left + d, top + v, left + d + s.w, top + v, left + d + s.w, top + v + h, left + d, top + v + h, u, s.v + v, p.flip ? s.u : s.u + s.w, s.v + v + h);
-    }
-  }
-
   /** The dark line where something touches the ground, along the slope. Without it people and furniture float. */
-  private contact(r: Renderer, x: number, y: number, half: number, slope: number): void {
+  contact(r: Renderer, x: number, y: number, half: number, slope: number): void {
     const b = r.batch;
     const rise = half * slope;
     b.pen().ink(0x10162c, 0.2).quad(x - half, y - 2 + rise, x + half, y - 2 - rise, x + half, y + 2 - rise, x - half, y + 2 + rise);
@@ -507,10 +557,11 @@ export class StreetProps {
     });
     this.visit(r, track, (s) => {
       const p = s.parked;
-      if (!p) return;
+      if (!p || Math.abs(p.x - this.room) < ELBOWS + CAR) return;
       const x = l.X(p.x);
-      const y = l.Y(Math.round(track.ground.y(p.x / PPM) * PPM) + p.lift);
-      if (x > -90 && x < r.viewW + 90) drawVehicle(r, this.atlas, p.name, x, y, fog + 0.16, p.seed, Math.atan(track.ground.slope(p.x / PPM)));
+      if (x < -90 || x > r.viewW + 90) return;
+      const { y, slope } = stance((q) => l.Y(Math.round(track.ground.y(q / PPM) * PPM) + p.lift), p.x, this.atlas.get(p.name).w * 0.32);
+      drawVehicle(r, this.atlas, p.name, x, y, fog + 0.16, p.seed, slope);
     });
     b.pen();
   }
@@ -528,15 +579,17 @@ export class StreetProps {
       // However far the sun: longer than this, and on a steep hill it is no shadow any more but a crack along the road.
       if (x > -110 && x < r.viewW + 110) slantingBand(r, track, x - w / 2, x + w / 2, lift, x - clamp(x - sun, -LONGEST, LONGEST), 1.3);
     };
+    if (!Number.isNaN(this.room)) cast(this.room, KERB, 11);
     this.visit(r, track, (s) => {
       if (s.lamp) cast(s.lamp.x, s.lamp.lift, 4);
       for (const p of s.props) {
+        if (Math.abs(p.x - this.room) < ELBOWS) continue;
         const art = this.frame(p, time);
         cast(p.x, p.lift, TREE.test(p.name) || art.h > art.w * 1.7 ? 5 : Math.min(30, art.w * 0.72));
       }
-      for (const w of s.walkers) cast(this.stroll(w, time).wx, w.lift, 11);
-      for (const w of s.passers) cast(this.stroll(w, time).wx, w.lift, w.family.startsWith('rider') ? 20 : 11);
-      if (s.parked) cast(s.parked.x, s.parked.lift, this.atlas.has(s.parked.name) ? this.atlas.get(s.parked.name).w * 0.86 : 40);
+      for (const w of s.walkers) if (!this.away(w)) cast(this.stroll(w, time).wx, w.lift, 11);
+      for (const w of s.passers) if (!this.away(w)) cast(this.stroll(w, time).wx, w.lift, w.family.startsWith('rider') ? 20 : 11);
+      if (s.parked && !(Math.abs(s.parked.x - this.room) < ELBOWS + CAR)) cast(s.parked.x, s.parked.lift, this.atlas.has(s.parked.name) ? this.atlas.get(s.parked.name).w * 0.86 : 40);
     });
     b.pen();
   }
@@ -557,6 +610,11 @@ export class StreetProps {
     r.lights.round(bx, by, 38, 0xffb45c, 0.5 * k);
   }
 
+  /** Somebody else needs this place, and so they are not here today. */
+  private away(w: Walker): boolean {
+    return Math.abs(w.x - this.room) < ELBOWS + w.range * PPM + 8;
+  }
+
   /** Up the street, a while to look around, and back again. */
   private stroll(w: Walker, time: number): { wx: number; right: boolean; resting: boolean; walked: number; rested: number } {
     time -= w.held ?? 0;
@@ -565,7 +623,8 @@ export class StreetProps {
     const right = t < span + w.rest;
     const u = right ? t : t - span - w.rest;
     const walked = Math.min(u, span) * w.speed;
-    return { wx: w.x + (right ? walked - w.range : w.range - walked) * PPM, right, resting: u > span, walked, rested: u - span };
+    const jumped = w.leap === undefined ? 0 : w.by! * Math.min(1, w.leap / LEAP);
+    return { wx: w.x + (right ? walked - w.range : w.range - walked) * PPM + jumped, right, resting: u > span, walked, rested: u - span };
   }
 
   /** Three short strokes in front of a loud mouth. */
@@ -579,10 +638,12 @@ export class StreetProps {
   }
 
   private walker(r: Renderer, track: Track, w: Walker, time: number, fog: number): void {
+    if (this.away(w)) return;
     const l = r.layers.street;
     const at = this.stroll(w, time);
     const { wx, walked } = at;
-    const looking = w.seen !== undefined && w.seen <= LOOK;
+    const shocked = w.shock !== undefined && w.shock >= 0;
+    const looking = shocked || (w.seen !== undefined && w.seen <= LOOK);
     // Whoever has a dog on the lead keeps facing the dog.
     const right = looking && w.family !== 'ped-5' ? this.riderX > wx : at.right;
     const resting = looking || at.resting;
@@ -590,29 +651,28 @@ export class StreetProps {
     if (x < -44 || x > r.viewW + 44) return;
     if (track.ground.isGap(wx / PPM)) return;
     // Half of them wave after him, or shake a fist: from a bicycle that looks much the same.
-    const gone = looking ? w.passed! : -1;
-    const cheering = (this.cheerFor > 0 && Math.abs(wx / PPM - this.cheerX) < 26) || (gone > 0.3 && gone < 1.7 && (w.seed & 3) !== 0);
+    const gone = shocked ? -1 : looking ? w.passed! : -1;
+    const cheering = (this.cheerFor > 0 && Math.abs(wx / PPM - this.cheerX) < 26) || (gone > 0.3 && gone < 1.7 && (w.seed & 3) !== 0) || (shocked && w.relief !== undefined && (w.seed & 3) !== 0);
+    // Hands up on the way through the air, and then on the head.
+    const gasps = shocked && !cheering && (w.leap !== undefined || w.shock! < SHOCK) && this.frames(`${w.look}-gasp`) > 0;
     const base = w.family;
     const ped = base.startsWith('ped');
-    const family = ped ? `${w.look}-${cheering ? 'cheer' : resting ? 'idle' : 'walk'}` : base.startsWith('jogger') ? `${base}-run` : base.startsWith('rider') ? `${base}-ride` : base;
+    const family = ped ? `${w.look}-${gasps ? 'gasp' : cheering ? 'cheer' : resting ? 'idle' : 'walk'}` : base.startsWith('jogger') ? `${base}-run` : base.startsWith('rider') ? `${base}-ride` : base;
     const n = this.frames(family);
     if (!n) return;
     // Steps follow the distance covered, so nobody slides over the pavement.
     const { fps, stride } = ANIMS[family]!;
-    const f = Math.floor(stride ? ((walked * PPM) / stride) * n + (w.seed & 15) : time * fps + (w.seed & 15)) % n;
+    const f = gasps ? (w.leap !== undefined || w.shock! < 0.3 ? 0 : 1) : Math.floor(stride ? ((walked * PPM) / stride) * n + (w.seed & 15) : time * fps + (w.seed & 15)) % n;
     // The passers-by have a jump of their own; everybody else just bobs for joy.
-    const fright = gone >= 0 && gone < 0.3 ? Math.sin((gone / 0.3) * Math.PI) * 5 : 0;
+    const fright = w.leap !== undefined ? Math.sin((Math.min(LEAP, w.leap) / LEAP) * Math.PI) * HIGH : gone >= 0 && gone < 0.3 ? Math.sin((gone / 0.3) * Math.PI) * 5 : 0;
     const hop = (cheering && !ped ? Math.abs(Math.sin(time * 9 + w.seed)) * 3 : 0) + fright;
     // Two who walk side by side in one drawing come forward a little on a slope, or the lower one would walk on air.
     const sink = PAIR.has(base) ? Math.round(Math.abs(track.ground.slope(wx / PPM)) * 11) : 0;
     const y = l.Y(Math.round(track.ground.y(wx / PPM) * PPM) + w.lift) + sink - hop;
-    // Whoever stands right behind Sammy steps back a little.
+    // Whoever is right behind Sammy as he passes is a touch paler than he is.
     const beside = Math.max(0, 1 - Math.abs(wx - this.riderX) / 46);
-    // Nobody waits behind him for ever, though: where he stops, he has the place to himself.
-    const there = 1 - this.standing * Math.min(1, beside * 2.2);
-    if (there < 0.02) return;
-    if (there > 0.5) this.contact(r, x, y + hop, base.startsWith('rider') ? 17 : 8, track.ground.slope(wx / PPM));
-    r.batch.pen().ink(0xffffff, there).fog(fog + beside * 0.34).glow(this.lamplit * (1 - beside)).seed(w.seed).figure();
+    this.contact(r, x, y + hop, base.startsWith('rider') ? 17 : 8, track.ground.slope(wx / PPM));
+    r.batch.pen().fog(fog + beside * 0.12).glow(this.lamplit * (1 - beside * 0.4)).seed(w.seed).figure();
     // Somebody has to be at the other end of the lead.
     if (base === 'ped-5') {
       // Before they walk back it trots round behind its owner, or it would be on the other side from one picture to the next.

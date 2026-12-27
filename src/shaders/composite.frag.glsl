@@ -18,6 +18,7 @@ uniform float uSnap;     // 1 = stay on the grid (palette modes)
 uniform float uFull[7];   // 0 = nothing on that layer, in the same order
 uniform vec2 uShift[7];  // clouds, skyline, far, mid, street, front, near
 uniform vec2 uSammyAt;
+uniform float uSammySize;  // 1 = as large as he is drawn
 uniform float uSammyOn;
 uniform vec3 uSammyMul;
 uniform vec3 uSammyAdd;
@@ -56,7 +57,17 @@ vec4 sammy(vec2 p) {
   vec2 q = p - (uSnap > 0.5 ? floor(uSammyAt + 0.5) : uSammyAt);
   if (uSnap > 0.5) q = floor(q) + 0.5; else q = seam(q);
   vec2 size = vec2(textureSize(uSammyTex, 0));
+  q /= uSammySize;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size.x || q.y >= size.y) return vec4(0.0);
+  if (uSammySize < 0.99) {
+    // Seen from further away: what lies under this one pixel, weighed, so that no line of him breaks.
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 9; i++) {
+      vec4 t = texture(uSammyTex, (q + (vec2(i % 3, i / 3) - 1.0) * 0.33 / uSammySize) / size);
+      if (t.a > 0.5) sum += vec4(t.rgb, 1.0);
+    }
+    return sum.a > 4.0 ? vec4(sum.rgb / sum.a, 1.0) : vec4(0.0);
+  }
   vec4 t = texture(uSammyTex, q / size);
   return t.a > 0.5 ? vec4(t.rgb, t.a) : vec4(0.0);
 }

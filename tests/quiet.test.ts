@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { C } from '../src/art/Palette.ts';
-import { GAME } from '../src/game/GameConfig.ts';
+import { GAME, HOT } from '../src/game/GameConfig.ts';
 import { STAGES } from '../src/world/Stages.ts';
 import { LATE, Phone, type Print } from './phone.ts';
 import { SKILLS, rideOut } from './rideout-rides.ts';
@@ -210,12 +210,14 @@ describe('a phone held upright', () => {
     };
     for (let t = 0; t < 2; t += 1 / 60) phone.picture();
     for (let t = 0; t < 5; t += 1 / 60) {
-      Object.assign(phone.session.scoring, { streak: 12, multiplier: 5 });
+      Object.assign(phone.session.scoring, { streak: 12 });
       phone.thumb(LATE);
       phone.picture();
     }
     expect(new Set(colors.filter((c) => c.t < 3).map((c) => c.rgb)).size).toBeGreaterThan(1);
     expect(new Set(colors.filter((c) => c.t > 3.2).map((c) => c.rgb)).size).toBe(1);
+    // Pink says that a turn has doubled it, and nothing else does.
+    expect(colors.map((c) => c.rgb)).not.toContain(C.pink);
   });
 
   it('takes its praise back when he falls, and leaves it to the results to say why he fell', () => {
@@ -322,6 +324,125 @@ describe('a helmet that comes back', () => {
     // No leaps.
     way.slice(1).forEach((q, i) => expect(Math.hypot(q.x0 - way[i]!.x0, q.y0 - way[i]!.y0)).toBeLessThan(24));
     expect(phone.picture().filter((q) => q.what.startsWith('icon-helmet')).map((q) => q.what)).toEqual(['icon-helmet', 'icon-helmet', 'icon-helmet-off']);
+  });
+});
+
+describe('the corner around the multiplier', () => {
+  /** A ride under way, with everything that is printed in one picture once the row is as it should be. */
+  const corner = (streak: number, hot: number, helmets: number) => {
+    const phone = new Phone(390, 844);
+    phone.store.data.rides = 20;
+    phone.store.data.told.ride = true;
+    phone.begin(7920);
+    const pips: number[] = [];
+    let points = 0;
+    const { rect, small } = phone.ui;
+    phone.ui.rect = (x, y, w, h, rgb, a) => {
+      if (w === 5 && h === 4 && y < phone.ui.h * 0.2) pips.push(rgb);
+      rect.call(phone.ui, x, y, w, h, rgb, a);
+    };
+    phone.ui.small = (s, x, y, rgb, align, scale) => {
+      if (s.endsWith(' PTS')) points = rgb!;
+      return small.call(phone.ui, s, x, y, rgb, align, scale);
+    };
+    const { session: s } = phone;
+    const look = () => {
+      pips.length = 0;
+      return phone.picture().filter((p) => p.y0 > 26 && p.y1 < phone.ui.h * 0.2).map((p) => p.what);
+    };
+    for (let i = 0; i < 90; i++) {
+      Object.assign(s.scoring, { streak, hot });
+      s.helmets = helmets;
+      look();
+    }
+    return { phone, s, look, pips, said: look(), lit: pips.filter((c) => c === pips[0]).length, all: pips.length, first: pips[0], points };
+  };
+
+  it('has one row of pips at a time, and none when there is nothing to count', () => {
+    for (const helmets of [GAME.helmets, 2]) {
+      // On the way up they count to the next step.
+      expect(corner(7, 0, helmets)).toMatchObject({ all: 2, lit: 1, first: C.taxi });
+      // After a turn there are its five, and nothing is said about helmets, whether one is missing or not.
+      const turned = corner(14, 4, helmets);
+      expect(turned).toMatchObject({ all: HOT, lit: 4, first: C.pink });
+      expect(turned.said).toContain('×10');
+      expect(turned.said).not.toContain(String(GAME.mendRow));
+      expect(turned.said).not.toContain('icon-mend');
+    }
+    const whole = corner(14, 0, GAME.helmets);
+    expect(whole.all).toBe(0);
+    expect(whole.said).not.toContain(String(GAME.mendRow));
+    const hurt = corner(14, 0, 2);
+    expect(hurt).toMatchObject({ all: 10, first: C.taxi });
+    expect(hurt.said).toEqual(expect.arrayContaining(['×5', String(GAME.mendRow), 'icon-mend']));
+  });
+
+  it('writes the points in the color of what multiplies them', () => {
+    expect(corner(14, 0, 3).points).toBe(C.paper);
+    expect(corner(14, 4, 3).points).toBe(C.pink);
+  });
+
+  it('lets fall what stood there, and nothing where the number stays the same', () => {
+    const { s, look } = corner(32, 4, 3);
+    s.scoring.breakCombo(true);
+    const fell = look();
+    expect(fell.filter((w) => /^[×\d]$/.test(w))).toEqual(['×', '1', '0']);
+    for (let i = 0; i < 50; i++) look();
+    expect(look()).toContain('×5');
+    // Half of a long row is still worth five.
+    const long = corner(32, 0, 3);
+    long.s.scoring.breakCombo(true);
+    expect(long.look()).toContain('×5');
+  });
+});
+
+describe('the name of a neighborhood', () => {
+  it.each([[390, 844, true], [320, 568, true], [1440, 900, false]] as const)('comes once at every border, after the word for the landing, and nothing drives it away: %i×%i', (w, h, touch) => {
+    const phone = new Phone(w, h);
+    phone.ui.touch = touch;
+    phone.store.data.rides = 20;
+    Object.assign(phone.store.data.told, { ride: true, boost: true, back: true, forward: true });
+    phone.begin(11);
+    /** Of every border: how often the sign came up, how long it waited, and how long it hung there. */
+    const borders: { name: string; at: number; times: number; late: number; up: number }[] = [];
+    const { arrive } = phone.hud;
+    phone.hud.arrive = (stage, cycle) => {
+      arrive.call(phone.hud, stage, cycle);
+      borders.push({ name: STAGES[stage]!.name, at: phone.time, times: 0, late: 0, up: 0 });
+    };
+    let was = false;
+    let flew = false;
+    /** When he was last on the road. */
+    let down = 0;
+    for (let t = 0; t < 420 && borders.length < 8; t += 1 / 60) {
+      phone.session.helmets = GAME.helmets;
+      phone.thumb(LATE);
+      // Somebody who turns on every hill.
+      const flies = phone.session.bike.mode === 'air';
+      if (flew && !flies) phone.hud.shout('BACKFLIP!', C.cyan, false, 1.2, 3);
+      flew = flies;
+      if (!flies) down = phone.time;
+      const ps = phone.picture();
+      const now = borders.at(-1);
+      if (!now) continue;
+      const there = ps.some((p) => p.what === now.name && Math.abs((p.x0 + p.x1) / 2 - phone.ui.w / 2) < phone.ui.w * 0.25 && p.y1 < phone.ui.h * 0.4);
+      if (there) {
+        now.up += 1 / 60;
+        expect(ps.map((p) => p.what)).not.toContain('BACKFLIP!');
+        if (!was) {
+          if (!now.times++) now.late = phone.time - now.at;
+          // It needs a fifth of a second to open, and by then he may be off again.
+          expect(phone.time - down < 0.3 || now.late > 2.5, `${now.name} in the air`).toBe(true);
+        }
+      }
+      was = there;
+    }
+    expect(borders.length).toBe(8);
+    for (const b of borders.slice(0, -1)) {
+      expect(b.times, b.name).toBe(1);
+      expect(b.late, b.name).toBeLessThan(4);
+      expect(b.up, b.name).toBeGreaterThan(2);
+    }
   });
 });
 

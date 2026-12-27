@@ -1,32 +1,19 @@
 import { CAT, GINGER, art } from '../../BlockArt.ts';
-import { MAT, mix, type Bitmap } from '../../Bitmap.ts';
-
+import { MAT, mix } from '../../Bitmap.ts';
 import { known } from '../OceanBeach.ts';
 import type { House } from '../Pack.ts';
-import { COATS, GILT, IRON, SLATE, STEP, TILE, bay, boards, casement, cornice, door, flight, flowers, garage, pane2, porch, shrub, slates, type Coat } from './parts.ts';
+import { COATS, GILT, IRON, SLATE, STEP, TILE, bay, box, casement, cornice, door, flight, flowers, foot, garage, house, pane2, porch, shrub, slates, verge } from './parts.ts';
+import { GARDENS } from './gardens.ts';
+import { QUARTER } from './quarter.ts';
 import { SHOPS } from './shops.ts';
+import { STONE } from './stone.ts';
+import { WOODEN } from './wooden.ts';
 
-const { butter, sage, pink, blue, lavender, cream, mint, coral, teal } = COATS;
+const { butter, sage, pink, blue, lavender, cream, mint, coral, teal, chalk, rose, dusk } = COATS;
 
 const RED = 0xe0564e;
 const ROSE = 0xe87f9c;
 const WHITE_BLOOM = 0xfff0dc;
-
-/** A house and the coats it comes in. */
-const house = (w: number, h: number, eaves: number, coats: readonly Coat[], draw: (b: Bitmap, c: Coat, k: number) => void): House => ({
-  w, h, eaves, walls: coats.map((c) => c.wall[2]), draw: (b, k) => draw(b, coats[k]!, k),
-});
-
-/** The side walls of a house: the left edge catches the light, the right one lies in shade. */
-const box = (b: Bitmap, x: number, y: number, w: number, h: number, c: Coat): void => {
-  boards(b, x, y, w, h, c.wall);
-  b.vline(x, y, h, c.trim[3]).vline(x + 1, y, h, c.trim[2]).vline(x + w - 2, y, h, c.trim[2]).vline(x + w - 1, y, h, c.trim[1]);
-};
-
-/** The plinth a house stands on. */
-const foot = (b: Bitmap, c: Coat, h = 3): void => {
-  b.rect(0, b.h - h, b.w, h, mix(c.wall[1], c.wall[0], 0.4)).hline(0, b.h - h, b.w, c.wall[3]);
-};
 
 /** Italianate: a tall bay over the garage, the front door at the top of a long flight of steps. */
 const victorian = house(72, 126, 124, [butter, blue, pink, sage], (b, c, k) => {
@@ -239,6 +226,55 @@ const shop = house(72, 126, 124, [sage, lavender, coral, blue, butter], (b, c, k
   [SHOPS.grocery, SHOPS.laundry, SHOPS.icecream, SHOPS.flowers, SHOPS.bakery][k]!(b, 0, H - 48, 72, c, k);
 });
 
+/** On the corner: a bay that goes round it, and over the bay a dome like a bell. */
+const dome = house(72, 152, 112, [chalk, rose, dusk], (b, c, k) => {
+  const H = b.h;
+  const e = 38;
+  box(b, 0, e, 72, H - e, c);
+  cornice(b, 0, e, 72, 14, c, 10);
+  for (const [i, y] of [59, 59].entries()) casement(b, 7 + i * 17, y, 11, 22, 8 + i, c, 'arch', i ? 'drapes' : 'bare');
+  flowers(b, 4, 83, 34, [RED, WHITE_BLOOM, ROSE][k]!);
+  bay(b, c, { x: 38, y: 28, w: 33, floors: 2, h: 33, id: 4, round: true, dress: ['shade', 'drapes'] });
+  b.shade(0, H - 50, 72, 2, 0.82);
+  // The dome swells once before it closes, with a ball and a point on top.
+  for (let j = 0; j < 24; j++) {
+    const u = j / 23;
+    const half = Math.max(1, Math.round(16.5 * Math.sin(Math.min(1, u * 1.12) * Math.PI * 0.5) ** 0.85));
+    for (let x = 54 - half; x < 55 + half; x++) {
+      const t = (x + 0.5 - 54.5 + half) / (2 * half + 1);
+      const col = t < 0.16 ? SLATE[2] : t < 0.4 ? SLATE[3] : t < 0.68 ? SLATE[2] : SLATE[1];
+      b.px(x, 4 + j, j % 5 === 4 ? mix(col, SLATE[0], 0.4) : col);
+    }
+  }
+  b.rect(54, 0, 1, 5, GILT[2]).rect(53, 1, 3, 2, GILT[3]).rect(37, 26, 35, 3, c.trim[2]).hline(37, 26, 35, c.trim[4]).hline(37, 28, 35, c.trim[1]);
+  [SHOPS.books, SHOPS.cheese, SHOPS.barber][k]!(b, 0, H - 48, 72, c, k);
+});
+
+/** One storey high at the back and two in front: a false front is cheaper than a second floor. */
+const front = house(72, 100, 82, [mint, coral], (b, c, k) => {
+  const H = b.h;
+  box(b, 0, 18, 72, H - 18, c);
+  b.poly([[8, 18], [8, 10], [22, 10], [22, 4], [50, 4], [50, 10], [64, 10], [64, 18]], c.wall[2]);
+  for (const [x, y, w] of [[0, 17, 9], [7, 9, 16], [21, 3, 30], [49, 9, 16], [63, 17, 9]] as const) b.rect(x, y, w, 3, c.trim[2]).hline(x, y, w, c.trim[4]).hline(x, y + 2, w, c.trim[1]).hline(x, y + 3, w, c.wall[1]);
+  b.oval(36, 13, 5, 5, c.trim[2]).oval(36, 13, 3.4, 3.4, c.accent[2]);
+  for (const [i, x] of [8, 30, 52].entries()) casement(b, x, 27, 12, 17, 4 + i, c, 'flat', (['drapes', 'bare', 'shade'] as const)[(i + k) % 3]);
+  [SHOPS.hardware, SHOPS.records][k]!(b, 0, H - 48, 72, c, k);
+});
+
+/** Room for one counter and one bed over it. */
+const stall = house(48, 98, 74, [butter, sage], (b, c, k) => {
+  const H = b.h;
+  const e = 26;
+  box(b, 0, e, 48, H - e, c);
+  b.poly([[0, e + 1], [24, 6], [48, e + 1]], c.accent[2]);
+  slates(b, 0, 6, 48, e - 4, c.accent[2], c.accent[1], c.accent[3]);
+  verge(b, 0, e, 24, 4, 47, e, c.trim);
+  b.rect(0, e + 1, 48, 3, c.trim[2]).hline(0, e + 1, 48, c.trim[4]).hline(0, e + 3, 48, c.trim[1]).hline(0, e + 4, 48, c.wall[1]);
+  casement(b, 8, 33, 11, 13, 4, c, 'none', 'drapes');
+  casement(b, 29, 33, 11, 13, 5, c, 'none', k ? 'bare' : 'shade');
+  [SHOPS.fruit, SHOPS.tailor][k]!(b, 0, H - 48, 48, c, k);
+});
+
 const HOMES: Readonly<Record<string, House>> = {
   'rh-victorian': victorian,
   'rh-queen': queen,
@@ -247,10 +283,25 @@ const HOMES: Readonly<Record<string, House>> = {
   'rh-stucco': stucco,
   'rh-flats': flats,
   'rh-cottage': cottage,
+  ...WOODEN,
+  ...STONE,
+  ...GARDENS,
+  ...QUARTER,
 };
 
+/** A house in which something is sold, another thing in each coat. */
+const trade = (h: House, shops: readonly string[]): House => ({ ...h, shops });
+
+/** In which coat somebody sits in the window who would rather be alone: one cat within a quarter of a minute is a find, two are a pattern. */
+const CATS: Readonly<Record<string, number>> = { 'rh-victorian': 1, 'rh-queen': 0, 'rh-flats': 1, 'rh-slim': 1, 'rh-romeo': 0, 'rh-escape': 1, 'rh-orchard': 1, 'rh-glasshouse': 1, 'rh-settler': 0 };
+const withCats = (houses: Readonly<Record<string, House>>): Record<string, House> =>
+  Object.fromEntries(Object.entries(houses).map(([name, h]) => [name, name in CATS ? { ...h, shops: h.shops!.map((own, i) => (i === CATS[name] ? 'cat' : own)) } : h]));
+
 export const HOUSES: Readonly<Record<string, House>> = {
-  ...known(HOMES),
-  'rh-corner': { ...corner, shops: ['rh-cafe', 'rh-tearoom', 'rh-breakfast'] },
-  'rh-shop': { ...shop, shops: ['rh-grocery', 'rh-laundry', 'rh-icecream', 'rh-flowers', 'rh-bakery'] },
+  ...withCats(known(HOMES)),
+  'rh-corner': trade(corner, ['rh-cafe', 'rh-tearoom', 'rh-breakfast']),
+  'rh-shop': trade(shop, ['rh-grocery', 'rh-laundry', 'rh-icecream', 'rh-flowers', 'rh-bakery']),
+  'rh-dome': trade(dome, ['rh-books', 'rh-cheese', 'rh-barber']),
+  'rh-front': trade(front, ['rh-hardware', 'rh-records']),
+  'rh-stall': trade(stall, ['rh-fruit', 'rh-tailor']),
 };

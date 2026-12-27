@@ -10,11 +10,11 @@ import { CASUAL, GOOD, RidePilot, type Skill } from '../src/rideout/Pilot.ts';
 import { RideOut, idle } from '../src/rideout/RideOut.ts';
 import { RACE } from '../src/rideout/Rivals.ts';
 import { PLAYERS, arrange, players, type Levels, type Moment, type Night, type Part } from '../src/systems/Arrangement.ts';
-import { Audio, type RideSound } from '../src/systems/Audio.ts';
+import { Audio, STAGE_SONGS, type RideSound } from '../src/systems/Audio.ts';
 import { AMBIENCE, KITS, SFX, SONGS } from '../src/systems/AudioManifest.ts';
 import { RideOutSound, type CrewKit } from '../src/systems/AudioRideOut.ts';
 import { BAR, SongGrid, agrees, fit } from '../src/systems/Music.ts';
-import { CHARTS, JINGLES } from '../src/systems/MusicChart.ts';
+import { CHARTS, JINGLES, NOTES } from '../src/systems/MusicChart.ts';
 import { FAST, Gale } from '../src/systems/Gale.ts';
 import { DEFAULT_SETTINGS } from '../src/systems/Storage.ts';
 import { smoothstep } from '../src/utils/Math.ts';
@@ -519,6 +519,32 @@ describe('the noises of the ride-out', () => {
     expect([notes(1.5, 9), notes(3, 8)]).toEqual([1, 1]);
   });
 
+  it('gives every place a note, and the first one the highest', async () => {
+    const { clock } = card();
+    const audio = new Audio({ ...DEFAULT_SETTINGS });
+    audio.openRideOut();
+    audio.wake();
+    await settled();
+    const inside = audio as unknown as { mount(place: number, won: boolean): void; shot: (...a: unknown[]) => unknown; enter(part: string, on: number): void };
+    const shots: { midi: number; volume: number }[] = [];
+    inside.shot = (name, take, volume, rate) => void (name === 'ro-place' && shots.push({ midi: Math.round(NOTES['ro-place']![Number(take)]! + 12 * Math.log2(Number(rate))), volume: Number(volume) }));
+    inside.enter('harlem', 0.01);
+    /** The highest and the lowest note one hears for a place, over the length of the song. */
+    const heard = (place: number, won = true): number[] => Array.from({ length: 90 }, () => {
+      clock.now += 0.37;
+      shots.length = 0;
+      inside.mount(place, won);
+      return Math.max(...shots.map((x) => x.midi));
+    });
+    const first = heard(1), all = Array.from({ length: 11 }, (_, i) => heard(i + 2));
+    expect(Math.min(...first)).toBeGreaterThan(Math.max(...all.flat()));
+    const mean = (x: number[]): number => x.reduce((p, q) => p + q, 0) / x.length;
+    for (let i = 1; i < all.length; i++) expect(mean(all[i]!), `place ${i + 2}`).toBeLessThan(mean(all[i - 1]!));
+    // Whoever loses one hears it softly.
+    heard(3, false);
+    expect(shots.map((x) => x.volume)).toEqual([0.45]);
+  });
+
   it('rings in the race, once', () => {
     const { kit, heard } = ear();
     const ride = new RideOut(1), crew = new RideOutSound(kit);
@@ -528,6 +554,20 @@ describe('the noises of the ride-out', () => {
       crew.follow(ride, 1 / 60, false);
     }
     expect(heard.filter((h) => h.name === 'ro-lap')).toHaveLength(1);
+  });
+
+  it('has more and more people along the last metres before the river', () => {
+    const { kit } = ear();
+    const ride = new RideOut(1), crew = new RideOutSound(kit);
+    ride.phase = 'ride';
+    const crowd = (left: number): number => {
+      ride.sammy.z = ride.course.length - left;
+      crew.follow(ride, 1 / 60, false);
+      return crew.air.crowd!;
+    };
+    expect(crowd(160)).toBe(0);
+    expect(crowd(75)).toBeGreaterThan(0.4);
+    expect(crowd(5)).toBeGreaterThan(crowd(75) * 1.6);
   });
 
   it('has an air for each part of the street', () => {
@@ -675,6 +715,12 @@ describe('the band on the road', () => {
       expect(end!.at - river).toBeLessThan(BARS + 0.15);
       // Nobody plays into the last chord.
       expect(radio + 0.02 - end!.at).toBeGreaterThan(3);
+      // Over the last metres a drum counts along, faster and faster, and it stops at the river.
+      const roll = starts.filter((x) => x.file.includes('snare') && x.at > green && x.at < river + 5).map((x) => river - x.at), first = Math.max(...roll);
+      expect(roll.length).toBeGreaterThan(20);
+      expect(first).toBeLessThan(18);
+      expect(Math.min(...roll)).toBeGreaterThan(-0.12);
+      expect(roll.filter((t) => t < 3).length).toBeGreaterThan(2 * roll.filter((t) => t > first - 3).length);
     }
     // The shout comes with the light, and four beats before it the bell; or what is left of them.
     const go = starts.filter((x) => x.file.includes('ro-go')), count = starts.filter((x) => x.file.includes('ro-count'));
@@ -769,7 +815,7 @@ describe('the band on the road', () => {
 });
 
 /** A bicycle that stands still. */
-const QUIET: RideSound = { riding: true, alone: false, speed: 10, danger: 0, grounded: true, push: 0, crank: 0, air: 0, boosting: false, multiplier: 1, under: false, rain: 0, paused: false, energy: 0, x: 0, height: 0, vy: 0, airTime: 0, surface: 'street', wet: 0, snow: 0 };
+const QUIET: RideSound = { riding: true, alone: false, speed: 10, danger: 0, grounded: true, push: 0, crank: 0, air: 0, boosting: false, multiplier: 1, under: false, rain: 0, paused: false, energy: 0, x: 0, height: 0, vy: 0, airTime: 0, feat: false, ahead: Infinity, surface: 'street', wet: 0, snow: 0 };
 
 describe('ten evenings in a row', () => {
   const nights = (mood: 'gold' | 'rose' | 'rain' | 'moon'): Night[] => Array.from({ length: 20 }, (_, i) => arrange(i + 1, mood));
@@ -880,28 +926,88 @@ describe('ten evenings in a row', () => {
 describe('one perfect landing after the other', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('is worth more notes each time, on the beat and in the chord, and most of all when the screen shouts', async () => {
+  interface Note { voice: string; midi: number; step: number; late: number }
+  /** Every so many seconds he comes down, over so many hills: the notes that answer it. */
+  async function row(stage: number, deeds: readonly { hills: number; streak: number; raised?: boolean }[], gap = 2.3): Promise<{ notes: Note[][]; grid: SongGrid }> {
+    const { starts, clock } = card();
+    const audio = new Audio({ ...DEFAULT_SETTINGS });
+    audio.wake();
+    audio.place(stage);
+    await settled();
+    const song = STAGE_SONGS[stage]!, grid = new SongGrid(song);
+    const zero = zeroOf(starts.find((x) => x.file.includes(`song-${song}-bed`))!);
+    const notes: Note[][] = [];
+    for (const { hills, streak, raised } of deeds) {
+      clock.now += gap;
+      const before = starts.length;
+      audio.land({ quality: 'perfect', impact: 0 }, streak, raised, hills);
+      notes.push(starts.slice(before).flatMap((x) => {
+        const [, voice, take] = /sfx-(chime|blip|warm)-(\d+)/.exec(x.file) ?? [];
+        return voice ? [{ voice, midi: Math.round(NOTES[voice as 'chime']![Number(take) - 1]! + 12 * Math.log2(x.rate)), step: grid.stepAt(x.at - zero), late: x.at - clock.now }] : [];
+      }));
+      await settled(1);
+    }
+    return { notes, grid };
+  }
+  const top = (x: readonly Note[]): number => Math.max(...x.filter((n) => n.voice === 'chime').map((n) => n.midi));
+
+  it('is heard rising, from the first to the twentieth, in every song', async () => {
+    for (const stage of [0, 1, 2, 3, 4, 7, 8]) for (const gap of [1.7, 2.3, 3.1]) {
+      const { notes, grid } = await row(stage, Array.from({ length: 40 }, (_, i) => ({ hills: (i * 7) % 4, streak: i + 1 })), gap);
+      const tops = notes.map(top), where = `${STAGE_SONGS[stage]}, every ${gap} s: ${tops.join(' ')}`;
+      for (let i = 1; i < tops.length; i++) {
+        // Up there a chord may not have the very same note. Then it is the nearest one, and never the one an octave below.
+        expect(tops[i], where).toBeGreaterThanOrEqual(tops[i - 1]! - (i < 15 ? 0 : 4));
+      }
+      expect(tops[0], where).toBeLessThan(72);
+      expect(tops[9]! - tops[0]!, where).toBeGreaterThan(7);
+      expect(tops[19]! - tops[9]!, where).toBeGreaterThan(5);
+      expect(Math.min(...tops.slice(24)), where).toBeGreaterThan(90);
+      for (const x of notes.flat()) {
+        // The very first moment of the beat, in the chord, and never later than a sixteenth and what it takes to roll up to it.
+        const near = Math.round(x.step * 4) / 4;
+        expect(Math.abs(grid.secondsAt(near) - grid.secondsAt(x.step)), where).toBeLessThan(0.0125);
+        expect(grid.chordAt(near).tones, `${x.voice} at ${x.step}, ${where}`).toContain(x.midi % 12);
+        expect(x.late, where).toBeLessThan(0.7);
+      }
+    }
+  });
+
+  it('begins again at the bottom after a bad one, after a fall and in a new ride', async () => {
     const { starts, clock } = card();
     const audio = new Audio({ ...DEFAULT_SETTINGS });
     audio.wake();
     audio.place(0);
     await settled();
-    const notes: number[] = [];
-    const bed = starts.find((x) => x.file.includes('song-williamsburg-bed'))!, grid = new SongGrid('williamsburg');
-    for (let streak = 1; streak <= 16; streak++) {
+    const next = async (): Promise<number> => {
+      await settled(1);
       clock.now += 2.3;
       const before = starts.length;
-      audio.land({ quality: 'perfect', impact: 8.5 }, streak);
-      const mine = starts.slice(before).filter((x) => x.file.includes('sfx-chime'));
-      notes.push(mine.length);
-      for (const x of mine) {
-        const step = grid.stepAt(x.at - zeroOf(bed));
-        // Where the swing makes the next sixteenth too far away, half of one will do, and whoever is a hundredth of a second late need not wait at all.
-        expect(Math.abs(grid.secondsAt(Math.round(step * 4) / 4) - (x.at - zeroOf(bed))), `landing ${streak}`).toBeLessThan(x.at > clock.now ? 0.002 : 0.0125);
-      }
-      await settled(1);
+      audio.land({ quality: 'perfect', impact: 0 }, 3);
+      return Math.max(...starts.slice(before).map((x) => { const m = /sfx-chime-(\d+)/.exec(x.file); return m ? NOTES.chime![Number(m[1]) - 1]! + 12 * Math.log2(x.rate) : 0; }));
+    };
+    for (const ends of [() => audio.land({ quality: 'poor', impact: 9 }, 0), () => audio.fall(), () => audio.fresh()]) {
+      for (let i = 0; i < 12; i++) await next();
+      expect(await next()).toBeGreaterThan(79);
+      ends();
+      expect(await next()).toBeLessThan(72);
     }
-    expect(notes).toEqual([1, 2, 2, 3, 3, 4, 4, 5, 5, 7, 5, 5, 5, 5, 7, 5]);
+  });
+
+  it('gets more of an answer the more hills he has flown over', async () => {
+    for (const stage of [0, 2, 8]) {
+      const { notes } = await row(stage, Array.from({ length: 24 }, (_, i) => ({ hills: i % 4, streak: 5 })));
+      const count = [0, 1, 2, 3].map((h) => notes.filter((_, i) => i % 4 === h).map((x) => x.length));
+      for (let h = 1; h < 4; h++) expect(Math.min(...count[h]!), `${h} hills`).toBeGreaterThanOrEqual(Math.max(...count[h - 1]!));
+      // One deep note for two hills and more, and none for less.
+      expect(notes.map((x) => x.filter((n) => n.voice === 'warm').length)).toEqual(notes.map((_, i) => (i % 4 > 1 ? 1 : 0)));
+    }
+  });
+
+  it('strikes a chord on the next beat when everything counts five times as much, and ten times', async () => {
+    const { notes } = await row(0, [{ hills: 0, streak: 9 }, { hills: 0, streak: 10, raised: true }, { hills: 0, streak: 11 }, { hills: 0, streak: 20, raised: true }]);
+    const chord = (x: readonly Note[]): number => x.filter((n) => n.voice === 'chime' && Math.abs(n.step / 4 - Math.round(n.step / 4)) < 0.02 && n.late > 0.1).length;
+    expect(notes.map(chord)).toEqual([0, 3, 0, 3]);
   });
 });
 
@@ -969,7 +1075,7 @@ describe('the bicycle', () => {
 
   it('knows on the hills, too, when the legs work and when they rest', () => {
     const s = new Session(), pilot = new Autopilot(), pedals = new Pedals();
-    s.start({ mode: 'endless', seed: 501, stage: 0, stay: false, intro: false, auto: false, best: 0 });
+    s.start({ mode: 'endless', seed: 501, stage: 0, stay: false, intro: true, auto: false, best: 0 });
     const { bike } = s;
     pedals.reset();
     let worked = 0, rested = 0;
@@ -1173,6 +1279,55 @@ describe('the speed', () => {
     expect(poor.drum).toBeLessThanOrEqual(1);
     // Even the first perfect one gets its run of notes if it was that fast.
     expect(fast.notes).toBeGreaterThan(hard.notes);
+  });
+
+  it('makes the band hold its breath once he has a hill behind him, and brings it back with his wheels', async () => {
+    const { audio, go } = await riding();
+    const inside = audio as unknown as { veil: { to(hz: number, at: number, time: number): void }; context: { currentTime: number } };
+    const told: [hz: number, wait: number][] = [];
+    const to = inside.veil.to.bind(inside.veil);
+    let last = 20000;
+    vi.spyOn(inside.veil, 'to').mockImplementation((hz, when, time) => { if (hz !== last) told.push([(last = hz), when - inside.context.currentTime]); to(hz, when, time); });
+    const flies = { ...at(100), grounded: false, airTime: 0.6, height: 5, vy: 3 }, lands = { ...at(100), grounded: true, airTime: 0, height: 0, vy: 0, feat: false };
+    // Not for a hop, and not if there is hardly any time left.
+    await go(flies);
+    await go({ ...flies, feat: true, height: 0.6, vy: -9 });
+    expect(told).toEqual([]);
+    await go({ ...flies, feat: true });
+    expect(told.map(([hz]) => hz)).toEqual([190]);
+    // On the next sixteenth everybody is back.
+    audio.land({ quality: 'perfect', impact: 0 }, 1, false, 1);
+    expect(told[1]![0]).toBe(20000);
+    expect(told[1]![1]).toBeLessThan(0.13);
+    // Not every time.
+    await go(lands);
+    await go({ ...flies, feat: true });
+    expect(told).toHaveLength(2);
+    await go(lands, 15);
+    await go({ ...flies, feat: true });
+    expect(told).toHaveLength(3);
+    // If he falls out of it, they trip over each other and are all there within a second.
+    audio.fall();
+    expect(told.at(-1)![0]).toBe(20000);
+    expect(told.length).toBeGreaterThan(5);
+    expect(told.at(-1)![1]).toBeLessThan(0.75);
+  });
+
+  it('counts along on the last metres before the best he has ever done, and stops there', async () => {
+    const { go, shots } = await riding();
+    const taps = async (ahead: number): Promise<number[]> => {
+      shots.length = 0;
+      await go({ ...at(90), ahead }, 4);
+      return shots.filter((x) => x.name === 'bucket').map((x) => x.volume);
+    };
+    expect(await taps(500)).toEqual([]);
+    const far = await taps(250), near = await taps(30);
+    expect(far.length).toBeGreaterThan(1);
+    expect(near.length).toBeGreaterThan(far.length * 2);
+    expect(Math.max(...near)).toBeGreaterThan(Math.max(...far) * 1.4);
+    // No louder than a drum of the band.
+    expect(Math.max(...near)).toBeLessThan(0.85);
+    expect(await taps(Infinity)).toEqual([]);
   });
 
   it('puts more behind the band and leaves it its rest', async () => {

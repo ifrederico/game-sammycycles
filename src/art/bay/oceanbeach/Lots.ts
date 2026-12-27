@@ -1,64 +1,11 @@
 import { type Bitmap, MAT, mix } from '../../Bitmap.ts';
 import { bust } from '../../BlockArt.ts';
 import { C, ramp, type Ramp } from '../../Palette.ts';
-import { Rng } from '../../../utils/Random.ts';
 import type { Piece } from '../Pack.ts';
+import { type Line, WOOD, dune, grass, icePlant, wireFence } from './Ground.ts';
 import { CREAM, LOT_W, RAIL, STEEL_BLUE } from './Kit.ts';
 import { SAND } from './Shore.ts';
-
-const WOOD: Ramp = [0x5f4d50, 0x826a60, 0xa88a72, 0xc7ab8c, 0xe2cba6];
-const CYPRESS: Ramp = [0x24404a, 0x30594f, 0x457358, 0x638e5e, 0x8caa66];
-const PLANT: Ramp = [0x3f5c4c, 0x5a7d50, 0x7c9c58, 0xa3b765, 0xcbd07c];
-
-type Line = (x: number) => number;
-
-/** Sand up to a line, bright where it faces the morning. */
-const dune = (b: Bitmap, x0: number, x1: number, h: Line): void => {
-  for (let x = x0; x < x1; x++) {
-    const y = b.h - Math.round(h(x));
-    for (let j = 0; y + j < b.h; j++) {
-      // The shaded side leans with the dune.
-      const at = x - j * 0.8;
-      const falling = h(at + 1.5) < h(at - 1.5) - 0.3;
-      const grain = j > 5 && (x * 5) % 11 < 3 && (j - 6) % 13 === (x * 7) % 9;
-      b.px(x, y + j, j < 2 ? (falling ? SAND.dry : SAND.light) : falling ? (grain ? SAND.dark : mix(SAND.dry, SAND.dark, 0.45)) : grain ? SAND.light : SAND.dry);
-    }
-  }
-};
-
-/** Ice plant hangs over the seaward side like a carpet, and flowers in magenta. */
-const icePlant = (b: Bitmap, x0: number, x1: number, h: Line, deep: number, seed: number): void => {
-  const rng = new Rng(seed);
-  for (let x = x0; x < x1; x++) {
-    const u = (x - x0) / (x1 - x0);
-    const d = Math.round(deep * Math.sin(Math.PI * u) ** 0.6 + Math.sin(x * 1.1) * 1.4);
-    const y = b.h - Math.round(h(x)) - 1;
-    for (let j = 0; j < d; j++) b.px(x, y + j, j === 0 ? PLANT[4] : j === d - 1 ? PLANT[0] : (x + j * 2) % 5 === 0 ? PLANT[1] : j < 3 ? PLANT[3] : PLANT[2]);
-  }
-  for (let i = 0; i < (x1 - x0) / 3; i++) {
-    const x = rng.int(x0 + 2, x1 - 3);
-    const y = b.h - Math.round(h(x)) + rng.int(0, Math.max(1, deep - 5));
-    b.rect(x, y, 2, 2, 0xe0609c).rect(x, y, 1, 1, 0xf7a0c4);
-  }
-};
-
-const grass = (b: Bitmap, x: number, y: number, n: number, seed: number): void => {
-  const rng = new Rng(seed);
-  for (let i = 0; i < n; i++) b.line(x + i * 1.5, y, x + i * 1.5 + rng.int(1, 5), y - rng.int(6, 12), i % 3 === 0 ? 0xc3bd78 : i % 3 === 1 ? 0x8d9a62 : 0x6e8258);
-};
-
-/** Slats and two wires. Every winter the sand pushes it over a little more. */
-const wireFence = (b: Bitmap, x0: number, x1: number, h: Line, lean: number): void => {
-  const top: [number, number][] = [];
-  for (let x = x0; x <= x1; x += 5) {
-    const foot = b.h - Math.round(h(x)) + 2;
-    const tilt = lean + ((x * 3) % 4) - 1.5;
-    const tall = 13 + ((x * 7) % 3);
-    b.line(x, foot, x + tilt, foot - tall, WOOD[1]).line(x + 1, foot, x + 1 + tilt, foot - tall, WOOD[3]);
-    top.push([x + tilt * 0.8, foot - tall * 0.8], [x + tilt * 0.35, foot - tall * 0.35]);
-  }
-  for (let i = 0; i + 2 < top.length; i++) b.line(...top[i]!, ...top[i + 2]!, RAIL[2]);
-};
+import { cypress, pine, scrub } from './Trees.ts';
 
 /** The way through the dunes, with the surf at its end. */
 const path = (b: Bitmap, turn: boolean): void => {
@@ -88,50 +35,6 @@ const path = (b: Bitmap, turn: boolean): void => {
     // A wave says it in every language.
     b.art(6, b.h - 45, ['..www......www....', '.w..ww....w..ww...', 'w....ww..w....ww..', 'wwwwwwwwwwwwwwwwww'], { w: 0xfff3d9 });
   }
-};
-
-/** Eighty years of wind from the sea have made it look like the wind. */
-const cypress = (b: Bitmap): void => {
-  const h: Line = (x) => 14 + Math.sin(x * 0.07 + 0.4) * 5;
-  // Trunk and limbs, all of them pointing inland.
-  const limb = (x0: number, y0: number, x1: number, y1: number, w0: number, w1: number): void => {
-    for (let k = 0; k <= 40; k++) {
-      const u = k / 40;
-      const x = x0 + (x1 - x0) * u + Math.sin(u * 3) * 2;
-      const y = y0 + (y1 - y0) * u;
-      const w = w0 + (w1 - w0) * u;
-      b.rect(x - w / 2, y, w, 2, WOOD[1]).rect(x - w / 2, y, Math.max(1, w * 0.35), 2, WOOD[3]).rect(x + w / 2 - 1, y, 1, 2, WOOD[0]);
-    }
-  };
-  limb(18, b.h - 14, 32, b.h - 58, 8, 4);
-  limb(27, b.h - 42, 50, b.h - 62, 4, 2);
-  limb(30, b.h - 54, 46, b.h - 80, 3, 2);
-  limb(29, b.h - 50, 22, b.h - 68, 3, 1);
-  // Shelves of needles: flat below, torn to the right.
-  const shelf = (x: number, y: number, w: number, t: number, seed: number): void => {
-    const rng = new Rng(seed);
-    for (let i = 0; i < w; i++) {
-      const u = i / w;
-      const up = Math.max(1, Math.round(t * Math.sin(Math.PI * Math.min(1, u * 1.05 + 0.1)) ** 0.7 + Math.sin(i * 0.9) * 1.2));
-      const under = 2 + Math.round(Math.sin(i * 0.6) + (u < 0.8 ? 1 : 0));
-      for (let j = -up; j < under; j++) {
-        const v = (j + up) / (up + under);
-        b.px(x + i, y + j - Math.round(u * 5), v < 0.16 ? CYPRESS[4] : v < 0.42 ? CYPRESS[3] : v < 0.72 ? CYPRESS[2] : CYPRESS[1]);
-      }
-    }
-    for (let k = 0; k < w / 4; k++) {
-      const i = rng.int(3, w - 6);
-      const j = rng.int(-t + 4, 1);
-      b.hline(x + i, y + j - Math.round((i / w) * 5), rng.int(3, 6), k % 2 ? CYPRESS[1] : CYPRESS[3]);
-    }
-    b.hline(x + 4, y + 2, w * 0.4, CYPRESS[0]);
-  };
-  shelf(8, b.h - 64, 34, 10, 1);
-  shelf(30, b.h - 58, 40, 11, 2);
-  shelf(22, b.h - 78, 46, 13, 3);
-  dune(b, 0, b.w, h);
-  icePlant(b, 34, 66, h, 8, 12);
-  grass(b, 5, b.h - 14, 5, 13);
 };
 
 /** Slim, coloured and leaning on something, like their owners. */
@@ -308,13 +211,23 @@ const seaWall = (b: Bitmap): void => {
   for (const [x, w] of [[6, 30], [100, 34]] as const) b.hline(x, b.h - 5, w, SAND.light).hline(x + 4, b.h - 6, w - 9, SAND.light);
 };
 
-/** Nothing but a low dune and its fence: the widest view there is. */
-const bareDune = (b: Bitmap): void => {
-  const h: Line = (x) => 9 + 6 * Math.sin((x / 72) * Math.PI);
-  wireFence(b, 4, 68, h, 3);
+/** Nothing but a low dune: the widest view there is. One has a fence, one a trunk that the sea has brought, one the first grass, and one nothing at all. */
+const bareDune = (kind: number) => (b: Bitmap): void => {
+  const h: Line = [(x: number) => 9 + 6 * Math.sin((x / 72) * Math.PI), (x: number) => 11 + 3 * Math.sin(x * 0.07 + 5.6), (x: number) => 10 + 7 * Math.sin((x / 72) * Math.PI) ** 2, (x: number) => 9 + 4 * Math.cos(x * 0.075)][kind]!;
+  if (kind === 0) wireFence(b, 4, 68, h, 3);
   dune(b, 0, b.w, h);
-  icePlant(b, 6, 34, h, 6, 91);
-  grass(b, 44, b.h - 14, 6, 92);
+  if (kind === 0) icePlant(b, 6, 34, h, 6, 91);
+  if (kind === 0) grass(b, 44, b.h - 14, 6, 92);
+  if (kind === 1) {
+    // Half of it has sunk in.
+    const y = b.h - 16;
+    b.rect(14, y, 38, 7, WOOD[2]).hline(15, y, 37, WOOD[4]).hline(14, y + 1, 38, WOOD[3]).hline(20, y + 4, 14, WOOD[1]).hline(37, y + 3, 9, WOOD[1]).oval(52, y + 3, 2.5, 3.2, WOOD[3]).oval(52, y + 3, 1, 1.4, WOOD[1]);
+    b.line(26, y, 21, y - 7, WOOD[2]).line(27, y, 22, y - 7, WOOD[3]);
+    for (let x = 11; x < 57; x++) b.vline(x, y + 6 - Math.round(1.2 * Math.sin(x * 0.3)), 7, SAND.dry).px(x, y + 6 - Math.round(1.2 * Math.sin(x * 0.3)), SAND.light);
+    grass(b, 60, b.h - 12, 5, 93);
+  }
+  if (kind === 2) for (const [x, n, seed] of [[16, 5, 94], [32, 8, 95], [50, 4, 96]] as const) grass(b, x, b.h - Math.round(h(x + 3)) + 2, n, seed);
+  if (kind === 3) icePlant(b, 38, 72, h, 7, 97);
 };
 
 export { boardUp };
@@ -323,6 +236,9 @@ export const LOTS: Readonly<Record<string, Piece>> = {
   'ob-path-0': { w: LOT_W, h: 58, draw: (b) => path(b, false) },
   'ob-path-1': { w: LOT_W, h: 58, draw: (b) => path(b, true) },
   'ob-cypress': { w: LOT_W, h: 98, draw: cypress },
+  'ob-pine': { w: LOT_W, h: 98, draw: pine },
+  'ob-scrub-0': { w: LOT_W, h: 44, draw: scrub(false) },
+  'ob-scrub-1': { w: LOT_W, h: 44, draw: scrub(true) },
   'ob-camper': { w: LOT_W * 2, h: 54, draw: carPark },
   'ob-washing': { w: LOT_W, h: 58, draw: washing },
   'ob-rack': { w: LOT_W, h: 54, draw: rack },
@@ -330,5 +246,5 @@ export const LOTS: Readonly<Record<string, Piece>> = {
   'ob-kiosk': { w: LOT_W, h: 60, draw: kiosk },
   'ob-lookout': { w: LOT_W, h: 78, draw: lookout },
   'ob-seawall': { w: LOT_W * 2, h: 34, draw: seaWall },
-  'ob-dune': { w: LOT_W, h: 34, draw: bareDune },
+  ...Object.fromEntries([0, 1, 2, 3].map((k) => [`ob-dune-${k}`, { w: LOT_W, h: 34, draw: bareDune(k) }])),
 };

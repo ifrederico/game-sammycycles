@@ -19,7 +19,7 @@ const rides = Array.from({ length: 25 }, (_, n) => {
   s.listener = { onStage: (k) => p.visit(k), onRoute: (r) => p.found(r.kind), onPickup: (x) => void (x.kind === 'postcard' && p.postcard(x.data)) };
   p.begin();
   for (const press = casual(who * 100 + n); s.phase !== 'over' && s.time < 900; s.step()) s.input.dive = press(s);
-  const won = p.check(s).map((x) => x.id);
+  const won = p.reward(s).map((x) => x.id);
   p.finish(s);
   return { won, jump: s.scoring.stats.longestJump };
 });

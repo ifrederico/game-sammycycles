@@ -1,5 +1,5 @@
 import type { Landing } from '../physics/BicyclePhysics.ts';
-import { POINTS, comboMultiplier } from '../game/GameConfig.ts';
+import { BELL_ROW, HOT, KEPT, POINTS, TURN_ROW, comboMultiplier } from '../game/GameConfig.ts';
 
 export interface RideStats {
   distance: number;
@@ -43,24 +43,31 @@ export const emptyStats = (): RideStats => ({
 });
 
 /**
- * Keeps the numbers of one ride. The multiplier grows with landings that match the road and is lost on a
- * bad one; everything else simply adds up.
+ * Keeps the numbers of one ride. The multiplier grows with landings that match the road, is doubled by turns, and is lost on a
+ * bad landing; everything else simply adds up.
  */
 export class Scoring {
   stats = emptyStats();
-  /** Perfect landings in a row. */
+  /** Good landings in a row. */
   streak = 0;
-  multiplier = 1;
-  /** The multiplier before the last change, for the display. */
+  /** Landings for which the last turn still doubles the multiplier. */
+  hot = 0;
+  /** The highest multiplier of this ride. */
+  highest = 1;
+  /** Whole metres that have been paid for. */
   private counted = 0;
   /** Where he has fallen last. */
   private fellAt = 0;
 
   reset(): void {
     this.stats = emptyStats();
-    this.streak = 0;
-    this.multiplier = 1;
+    this.streak = this.hot = 0;
+    this.highest = 1;
     this.counted = this.fellAt = 0;
+  }
+
+  get multiplier(): number {
+    return comboMultiplier(this.streak) * (this.hot > 0 ? 2 : 1);
   }
 
   /** Points before the multiplier; returns what was really added. */
@@ -91,14 +98,14 @@ export class Scoring {
     this.fellAt = this.stats.distance;
   }
 
-  private raise(): void {
-    this.streak++;
+  private raise(by = 1): void {
+    this.streak += by;
     this.stats.bestStreak = Math.max(this.stats.bestStreak, this.streak);
-    this.multiplier = comboMultiplier(this.streak);
+    this.highest = Math.max(this.highest, this.multiplier);
   }
 
-  /** Returns true when the multiplier went up. `hills` is how many he has left out. */
-  land(l: Landing, hills = 0): boolean {
+  /** Returns true when the multiplier went up. `hills` is how many he has left out, `shot` whether the boost shot him off the road. */
+  land(l: Landing, hills = 0, shot = false): boolean {
     const s = this.stats;
     const before = this.multiplier;
     s.airtime += l.airtime;
@@ -111,25 +118,35 @@ export class Scoring {
     if (turns > 0 && l.quality !== 'poor') {
       s.flips += turns;
       if (turns > 1) s.doubleFlips++;
-      this.raise();
-      this.add(POINTS.flip * turns * turns);
+      this.hot = HOT;
+      this.raise(turns * TURN_ROW);
+      this.add(POINTS.flip * turns ** 3);
     }
     if (l.quality !== 'poor') s.hills += hills;
     if (l.quality === 'perfect') {
       s.perfects++;
       // A hill flown over is a landing missed, so it counts as one. Nobody has to press on every hill to keep the chain going.
-      for (let i = 0; i <= hills; i++) this.raise();
-      this.add(POINTS.perfect + Math.max(0, l.distance - 10) * POINTS.longJumpPerMetre + hills * POINTS.hill);
+      const times = shot ? 2 : 1;
+      this.raise((1 + hills) * times);
+      this.add((POINTS.perfect + Math.max(0, l.distance - 10) * POINTS.longJumpPerMetre + hills * POINTS.hill) * times);
+      if (turns === 0 && this.hot > 0) this.hot--;
     }
     return this.multiplier > before;
   }
 
-  /** Breaks the chain. Returns the streak that was lost. */
-  breakCombo(): number {
-    const lost = this.streak;
-    this.streak = 0;
-    this.multiplier = 1;
-    return lost;
+  /** Breaks the row, or half of it if he had `dared` something. Returns how many landings were lost. */
+  breakCombo(dared = false): number {
+    const was = this.streak;
+    this.streak = dared ? Math.floor(was * KEPT) : 0;
+    this.hot = 0;
+    return was - this.streak;
+  }
+
+  /** A golden bell hangs where one has to fly to: it is worth a good piece of the row, and its points come after that. */
+  bell(): void {
+    this.stats.bells++;
+    this.raise(BELL_ROW);
+    this.add(POINTS.bell);
   }
 
   /** Loops and hidden routes count as style, too. */

@@ -129,7 +129,7 @@ export interface Surprise {
 /** Flies, foams, bursts, is picked up, hit or hidden by design. */
 const FREE = /^(spark|star|coffee|pizza|bell|postcard|feather|leaf|big-leaf|scrap|puff|dust|steam|smoke|glow-disc|halo|subway-train|pigeon|gull|parrot|cable-rope|white$|ob-(breaker|bore|swell)|fw-(slide|splash|horse|grip|car-end)|ha-bubble|gg-whale|tp-(car|fog))/;
 /** Dances, swings, drives, or rises and sinks at the edge of its place. */
-const LIVELY = /^(ct-lantern|parade|streetcar|cable-car|ride-|tree|fg-|hill-houses|tp-ridge|pk-(woods|far)|gg-(walk|wisp))/;
+const LIVELY = /^(ct-lantern|parade|tram-|cable-car|ride-|tree|fg-|hill-houses|tp-ridge|pk-(woods|far)|gg-(walk|wisp))/;
 
 /** How many pixels a drawing may move from one picture to the next. Infinity: it comes and goes as it likes. */
 export const freedom = (name: string): number => (FREE.test(name) ? Infinity : LIVELY.test(name) ? 9 : 4);

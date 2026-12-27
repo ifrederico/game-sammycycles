@@ -77,4 +77,59 @@ export const LOW: Readonly<Record<string, readonly [w: number, draw: Draw]>> = {
     for (const [x, c] of [[24, 0xf08aa4], [31, 0xa9d8b0], [38, 0x7a4a3c]] as const) b.oval(x + 2.5, 32, 3, 3, c).rect(x + 1, 30, 1, 1, mix(c, C.paper, 0.6)).poly([[x, 34], [x + 5, 34], [x + 2.5, 40]], 0xe0a45c);
     b.rect(3, 40, 42, 2, CREAM[4]);
   }],
+  'ob-low-towels': [72, (b) => {
+    front(b, 0xc9d9e6, 0xc4553f, 'TOWELS');
+    pane(b, 4, 16, 45, 26, 7, CREAM, ROOM);
+    b.hline(4, 18, 45, SHINGLE[4]);
+    // Folded once over a pole; every pattern hangs a little lower than the last.
+    for (const [i, [c, stripe]] of ([[0xf0c04c, 0xfff3d9], [0x59a39c, 0xf0c868], [0xfff3d9, 0xe8715a], [0x6d92bd, 0xfff3d9]] as const).entries()) {
+      const r = ramp(c);
+      const x = 7 + i * 10;
+      const h = 17 + (i % 2) * 3;
+      b.rect(x, 17, 8, h, r[2]).hline(x, 17, 8, r[4]).vline(x + 7, 18, h - 1, r[1]);
+      for (let y = 21; y < 15 + h; y += 5) b.rect(x, y, 8, 2, stripe);
+      for (let q = 0; q < 8; q += 2) b.rect(x + q, 17 + h, 1, 1, r[3]);
+    }
+    b.hline(4, 41, 45, SHINGLE[3]);
+    frontDoor(b, 54, 48, TEAL, 2, 'glass', 14, 30);
+  }],
+  'ob-low-cards': [72, (b) => {
+    front(b, 0xf6e6b8, 0x4f7fb0, 'POSTCARDS');
+    pane(b, 22, 16, 45, 26, 8, CREAM, ROOM);
+    glow(b, 22, 16, 45, 1, 0xffe2a8);
+    // The same beach twelve times over: by day, at sunset, at night, and in the fog, as it was.
+    for (let i = 0; i < 12; i++) {
+      const x = 25 + (i % 4) * 10;
+      const y = 19 + Math.floor(i / 4) * 7;
+      const [sky, sea, sun] = ([[0x9fd0e6, 0x4f9fb0, 0xfff3d9], [0xf4a878, 0x6a6a9a, 0xffe08a], [0x3f4f7c, 0x2f3f62, 0xf6e6b8], [0xd5dbe0, 0xa3b4c0, 0xe6e8e8]] as const)[(i * 7 + (i >> 2)) % 4]!;
+      b.rect(x, y, 8, 5, sky).rect(x, y + 3, 8, 1, sea).hline(x, y + 4, 8, 0xf0d9a0).rect(x + 2 + (i % 3) * 2, y + 1, 1, 1, sun);
+    }
+    b.hline(22, 41, 45, SHINGLE[3]);
+    frontDoor(b, 5, 48, DOOR.mustard, 4, 'glass', 14, 30);
+  }],
+  'ob-low-picnic': [72, (b) => {
+    front(b, 0xb9cf9c, 0x7a4a5c, 'PICNIC');
+    awning(b, 3, 14, 46, 7, ramp(0x7a4a5c), CREAM, 5);
+    b.rect(5, 21, 42, 17, 0x3a4966).rect(5, 21, 42, 2, 0x2a3552);
+    bust(b, 38, 38, 14, { shirt: 0xe8847a, hair: 0x2f2a3c, style: 'bun', skin: [0xa8704f, 0x7f4f40, 0xb45c50], apron: 0xfff3d9 });
+    // A basket with a loaf that does not fit, and lemonade.
+    b.ring(15, 30, 7, 1, SHINGLE[1]).rect(7, 31, 17, 7, SHINGLE[3]).hline(7, 31, 17, SHINGLE[4]).hline(7, 34, 17, SHINGLE[2]).hline(7, 37, 17, SHINGLE[1]);
+    b.poly([[17, 31], [23, 24], [25, 26], [21, 31]], 0xd99a54).line(20, 28, 22, 29, 0xf0c98a);
+    b.rect(8, 31, 5, 4, CREAM[4]).rect(8, 31, 2, 2, 0xd9583f).rect(10, 33, 2, 2, 0xd9583f);
+    b.rect(27, 30, 4, 8, 0xf6d86a).hline(28, 29, 2, CREAM[4]).vline(27, 30, 8, 0xfbeeb0);
+    b.rect(3, 38, 47, 3, SHINGLE[3]).hline(3, 38, 47, SHINGLE[4]).hline(3, 40, 47, SHINGLE[1]);
+    frontDoor(b, 54, 48, DOOR.blue, 5, 'glass', 14, 30);
+  }],
+  'ob-low-sandals': [72, (b) => {
+    front(b, 0xe9b98a, 0x3f8f94, 'SANDALS');
+    pane(b, 4, 16, 45, 26, 9, CREAM, ROOM);
+    for (const [i, c] of [0xd9583f, 0x59a39c, 0xf0c04c, 0x6d92bd, 0xf4b8b4, 0x8a78a8].entries()) {
+      const x = 8 + (i % 3) * 14;
+      const y = 19 + Math.floor(i / 3) * 12;
+      // Seen from above, a pair each, with the strap where the toes go.
+      for (const q of [0, 5]) b.rect(x + q, y, 4, 8, c).rect(x + q, y + 5, 4, 1, mix(c, C.navy, 0.25)).rect(x + q + 1, y + 1, 1, 1, CREAM[4]).rect(x + q, y + 2, 1, 2, CREAM[4]).rect(x + q + 2, y + 2, 1, 2, CREAM[4]);
+    }
+    b.hline(4, 28, 45, SHINGLE[3]).hline(4, 40, 45, SHINGLE[3]);
+    frontDoor(b, 54, 48, DOOR.wine, 6, 'glass', 14, 30);
+  }],
 };

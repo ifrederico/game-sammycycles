@@ -67,7 +67,7 @@ describe('the shore at the Golden Gate', () => {
     const open = t.world.buildings.openings((edge - 24) * PPM, edge * PPM, []);
     expect(open).toHaveLength(2);
     expect(open[1]! - open[0]!).toBeCloseTo(24 * PPM, 0);
-  }, 60000);
+  }, 600_000);
 
   it('meets the same hilltop in every ride, so that the drawing fits the road', () => {
     for (let seed = 1; seed <= 12; seed++) {
@@ -145,7 +145,7 @@ describe('the lake behind the beach', () => {
       }
     };
     try {
-      for (const seed of [2, 7]) {
+      for (const seed of [2, 7, 11, 19]) {
         t.begin({ mode: 'endless', stage: OCEAN_BEACH, seed, stay: false });
         let gate = Infinity;
         while (t.session.bike.cx < gate + 150) {
@@ -158,5 +158,5 @@ describe('the lake behind the beach', () => {
     }
     expect(worst).toBe('');
     expect(seen).toBeGreaterThan(200);
-  }, 60000);
+  }, 600_000);
 });

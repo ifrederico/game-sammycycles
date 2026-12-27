@@ -255,6 +255,23 @@ export const poseOf = (c: Cast, pose: PoseId, n: number): Pose => {
       p.headX = -1.5;
       p.mood = 'joy';
       break;
+    case 'wobble': {
+      // The bars go one way and he goes the other one, and the foot that is too high up to help has come off its pedal.
+      const k = n ? -1 : 1;
+      p.roll = k * 0.2;
+      p.yaw = k * 0.3;
+      p.steer = -k * 0.55;
+      p.hipX = -k * 3;
+      p.side = -k * 0.3;
+      p.shrug = k * 0.22;
+      p.twist = -k * 0.2;
+      p.headX = -k * 2;
+      p.turn = -k * 0.4;
+      p.crank = k > 0 ? 0.25 * TAU : 0.75 * TAU;
+      p.mood = 'oh';
+      foot(p, k > 0 ? -1 : 1, 18, -14, 3, 'side');
+      break;
+    }
     case 'eat':
       hand(p, -1, 1, -1, n - 8, -7);
       p.lean = 0.08;
@@ -268,15 +285,15 @@ export const poseOf = (c: Cast, pose: PoseId, n: number): Pose => {
   return p;
 };
 
-/** Where a rider holds what he has in his hand. `other`: he carries it in his left one. A blow comes from the side it goes to, whatever that says. */
-export const gripOf = (c: Cast, pose: PoseId, n: number, r: Rig, other = false): Hand => {
+/** Where a rider holds what he has in his hand. `other`: he carries it in his left one. A blow comes from the side it goes to, whatever that says, unless it is only a `fist`. */
+export const gripOf = (c: Cast, pose: PoseId, n: number, r: Rig, other = false, fist = false): Hand => {
   const p = poseOf(c, pose, n);
   r.place(c.bike, c.build, p);
   c.pins?.(r, p, pose, n);
-  const swings = pose === 'swingL' || pose === 'swingR';
+  const swings = !fist && (pose === 'swingL' || pose === 'swingR');
   const left = swings ? pose === 'swingL' : other && !(pose === 'trick' && c.full);
   const h = left ? r.haL : r.haR;
-  return { x: Math.round(h.X - r.cx), y: Math.round(r.cy - h.Y), k: swings ? ([0, 3, 4] as const)[n]! : 1, flip: left, behind: !swings && pose !== 'cheer', ...c.holds?.(pose, n) };
+  return { x: Math.round(h.X - r.cx), y: Math.round(r.cy - h.Y), k: swings ? ([0, 3, 4] as const)[n]! : 1, flip: left, behind: !swings && pose !== 'cheer', ...(fist && pose.startsWith('swing') ? null : c.holds?.(pose, n)) };
 };
 
 let sweets: Atlas | null = null;

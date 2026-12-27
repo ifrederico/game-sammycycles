@@ -52,8 +52,8 @@ export class Layer {
   readonly add = new THREE.Vector3();
   readonly fog = new THREE.Vector3();
   readonly haze = new THREE.Vector3(0, 1, 0);
-  /** Stretches of the batch that share one length of smear: first quad, share of the full smear, the road itself. */
-  readonly takes = Array.from({ length: 8 }, () => ({ at: 0, share: 1, road: false }));
+  /** Stretches of the batch that share one length of smear: first quad, share of the full smear, the road itself, and shadows, which darken every pixel only once. */
+  readonly takes = Array.from({ length: 10 }, () => ({ at: 0, share: 1, road: false, once: false }));
   taken = 0;
   /** Something is drawn on it in this picture. */
   full = true;
@@ -61,14 +61,15 @@ export class Layer {
   constructor(name: LayerName) {
     this.name = name;
     this.parallax = PARALLAX[name];
-    this.target = makeTarget(4, 4);
+    this.target = makeTarget(4, 4, name === 'street');
   }
 
-  take(at: number, share: number, road = false): void {
+  take(at: number, share: number, road = false, once = false): void {
     const t = this.takes[this.taken]!;
     t.at = at;
     t.share = share;
     t.road = road;
+    t.once = once;
     if (this.taken < this.takes.length - 1) this.taken++;
   }
 
@@ -83,9 +84,10 @@ export class Layer {
   }
 }
 
-const makeTarget = (w: number, h: number): THREE.WebGLRenderTarget =>
+/** `marks`: it knows which of its pixels lie in a shadow already. */
+const makeTarget = (w: number, h: number, marks = false): THREE.WebGLRenderTarget =>
   new THREE.WebGLRenderTarget(w, h, {
-    depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    depthBuffer: marks, stencilBuffer: marks, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat, type: THREE.UnsignedByteType, generateMipmaps: false,
   });
 
@@ -97,6 +99,7 @@ const mat = (frag: string, uniforms: Uniforms, blend: boolean, vert = screenVert
     depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide,
     blending: blend ? THREE.CustomBlending : THREE.NoBlending,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
+    stencilFunc: THREE.NotEqualStencilFunc, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp,
   });
 
 /** Rows a street in perspective may have, and what is known about each of them (see `street.frag.glsl`). */
@@ -124,12 +127,18 @@ export interface Outing {
   readonly disc: THREE.Vector4;
   /** Shade of the houses, of trees, and the metre where the river begins. */
   readonly light: THREE.Vector4;
+  /** The river at the end of the street: column under the sun, first row at the far shore, first row of the quay, how much of it one sees already. */
+  readonly river: THREE.Vector4;
   /** The low sun behind everybody: its column in the picture, how much of it Sammy gets, the row of his hips, 1 = there is one. */
   readonly rim: THREE.Vector4;
   /** Colour of the shade on their backs, and how deep it is. */
   readonly dusk: THREE.Vector4;
   /** Where the street vanishes in the picture (column, row), and how fast its left and its right side go by, for the smear. */
   readonly rush: THREE.Vector4;
+  /** The wet road: how much it shows of what stands on it, row of the horizon, row of the road under Sammy. */
+  readonly wet: THREE.Vector4;
+  /** All of that upside down, half as high as the picture. */
+  readonly mirror: THREE.WebGLRenderTarget;
   /** Metres of road that pass while the shutter is open. */
   shutter: number;
   /** Strength of the rays of the sun, and of the halo around whatever glows. */
@@ -201,13 +210,14 @@ export class Renderer {
   private home: { atlas: Atlas; white: Sprite } | null = null;
   private waterOn = false;
   private waterTop = 0;
+  private waterStrait = 0;
   private waterShow = 1;
   private halo = 0;
   private readonly sunAt = new THREE.Vector3();
 
   /** Set by the game before `render`. */
   readonly sammy = {
-    x: 0, y: 0, on: 1, flash: 0, echo: 0, ex: 0, ey: 0,
+    x: 0, y: 0, /** 1 = as large as he is drawn. */ size: 1, on: 1, flash: 0, echo: 0, ex: 0, ey: 0,
     echoColor: new THREE.Vector3(0.41, 0.83, 0.84),
   };
   /** Where photographs lie on the interface this time. */
@@ -244,11 +254,11 @@ export class Renderer {
     }, true, batchVert);
     this.skyMat = mat(skyFrag, {
       uView: v2(), uSky: { value: Array.from({ length: 5 }, () => new THREE.Vector3()) }, uHorizon: f(), uSun: v4(), uSunColor: v3(),
-      uHaloColor: v3(), uMoon: v4(), uStars: f(), uTime: f(), uFlash: f(), uDrift: f(), uOnlyGlow: f(),
+      uHaloColor: v3(), uMoon: v4(), uStars: f(), uTime: f(), uFlash: f(), uDrift: f(), uOnlyGlow: f(), uSets: f(),
     }, false);
     this.waterMat = mat(waterFrag, {
       uShow: { value: 1 },
-      uSkyTex: tex(), uSkylineTex: tex(), uFarTex: tex(), uView: v2(), uSize: v2(), uTop: f(), uTime: f(), uScroll: f(), uDeep: v3(),
+      uSkyTex: tex(), uSkylineTex: tex(), uFarTex: tex(), uView: v2(), uSize: v2(), uTop: f(), uStrait: f(), uTime: f(), uScroll: f(), uDeep: v3(),
       uGlint: v3(), uSparkle: f(), uSunX: f(),
     }, true);
     this.terrainMat = mat(borderPart + terrainFrag, {
@@ -260,7 +270,7 @@ export class Renderer {
     this.compositeMat = mat(compositeFrag, {
       uSkyTex: tex(), uCloudTex: tex(), uSkylineTex: tex(), uFarTex: tex(), uMidTex: tex(), uStreetTex: tex(),
       uSammyTex: { value: this.sammyTexture }, uFrontTex: tex(), uNearTex: tex(), uView: v2(), uRt: v2(), uSize: v2(), uScale: f(1), uSnap: f(),
-      uShift: { value: Array.from({ length: 7 }, () => new THREE.Vector2()) }, uSammyAt: v2(), uSammyOn: f(1), uSammyMul: v3(),
+      uShift: { value: Array.from({ length: 7 }, () => new THREE.Vector2()) }, uSammyAt: v2(), uSammySize: f(1), uSammyOn: f(1), uSammyMul: v3(),
       uSammyAdd: v3(), uSammyFlash: f(), uHalo: f(), uEcho: v2(), uEchoOn: f(), uEchoColor: { value: this.sammy.echoColor }, uFade: f(), uFlash: f(),
       uSaturate: f(1), uBoost: f(), uTime: f(), uFull: { value: new Float32Array(7) }, uIris: v2(), uIrisAt: v2(),
       uLamps: { value: this.lights.map.texture }, uAirTex: { value: this.lights.air.texture }, uAirlight: v3(), uShafts: v3(), uRim: { value: NONE }, uDusk: { value: NONE },
@@ -334,16 +344,18 @@ export class Renderer {
       const glare = this.kept?.glare ?? new THREE.Vector4();
       const glareColor = this.kept?.glareColor ?? new THREE.Vector3();
       const v4 = (old: THREE.Vector4 | undefined): THREE.Vector4 => old ?? new THREE.Vector4();
-      const [disc, light, rim, dusk, rush] = [v4(this.kept?.disc), v4(this.kept?.light), v4(this.kept?.rim), v4(this.kept?.dusk), v4(this.kept?.rush)];
+      const [disc, light, river, rim, dusk, rush, wet] = [v4(this.kept?.disc), v4(this.kept?.light), v4(this.kept?.river), v4(this.kept?.rim), v4(this.kept?.dusk), v4(this.kept?.rush), v4(this.kept?.wet)];
+      const mirror = this.kept?.mirror ?? makeTarget(4, 4);
       const v3 = (): THREE.IUniform => ({ value: new THREE.Vector3() });
       // The same sprites with the same light, only at any size. Uniforms that both share are shared.
-      const batchMat = this.kept?.batchMat ?? mat(batchFrag, { ...this.batchMat.uniforms, uAtlas: { value: null }, uRim: { value: rim }, uDusk: { value: dusk }, uBurn: { value: 0 } }, true, batchVert, { STREET: '' });
+      const batchMat = this.kept?.batchMat ?? mat(batchFrag, { ...this.batchMat.uniforms, uAtlas: { value: null }, uRim: { value: rim }, uDusk: { value: dusk }, uBurn: { value: 0 }, uFlip: { value: 0 } }, true, batchVert, { STREET: '' });
       const streetMat = this.kept?.streetMat ?? mat(streetFrag, {
         uTable: { value: tableTexture }, uView: { value: new THREE.Vector2() }, uRoad: { value: road }, uMul: v3(), uAdd: v3(), uFog: v3(), uTime: { value: 0 },
-        uGlare: { value: glare }, uGlareColor: { value: glareColor }, uLamps: { value: this.lights.map.texture }, uDisc: { value: disc }, uLight: { value: light }, uShutter: { value: 0 },
+        uGlare: { value: glare }, uGlareColor: { value: glareColor }, uLamps: { value: this.lights.map.texture }, uDisc: { value: disc }, uLight: { value: light }, uRiver: { value: river }, uShutter: { value: 0 },
+        uWet: { value: wet }, uMirror: { value: mirror.texture }, uSkyTex: { value: null }, uSammyTex: { value: this.sammyTexture }, uSammyAt: { value: new THREE.Vector2() }, uSammySize: { value: 1 },
       }, true);
       batchMat.uniforms.uAtlas!.value = sheet;
-      this.kept = { atlas, sheet, white: { u: w.u + 1, v: w.v + 1, w: 1, h: 1, ax: 0, ay: 0 }, batchMat, streetMat, tableTexture, table, road, glare, glareColor, disc, light, rim, dusk, rush, shutter: 0, rays: 0, halo: 1 };
+      this.kept = { atlas, sheet, white: { u: w.u + 1, v: w.v + 1, w: 1, h: 1, ax: 0, ay: 0 }, batchMat, streetMat, tableTexture, table, road, glare, glareColor, disc, light, river, rim, dusk, rush, wet, mirror, shutter: 0, rays: 0, halo: 1 };
       // The driver builds both shaders now and not at the first metre.
       this.outing = this.kept;
       this.drawStreet(this.layers.mid.target, 0, 1, 1);
@@ -479,9 +491,14 @@ export class Renderer {
     if (this.photoCount < this.photos.length) this.photos[this.photoCount++]!.set(x, y, x + w, y + h);
   }
 
-  /** What follows on this layer smears less with speed, or not at all: 0..1. */
+  /** In New York what follows on this layer smears less with speed, or not at all: 0..1. On the hills only the road does, and what is close to the lens. */
   sharpen(share: number): void {
     this.current?.take(this.batch.count, share);
+  }
+
+  /** In New York: what follows are shadows. Where two of them lie on each other it gets no darker than under one. */
+  shades(on: boolean): void {
+    this.current?.take(this.batch.count, 0, false, on);
   }
 
   /** The road goes on top of what the street layer holds so far, and under what follows. */
@@ -490,8 +507,9 @@ export class Renderer {
     this.layers.street.take(this.batch.count, 1);
   }
 
-  /** River in front of the skyline, `top` in rows of the mid layer. */
-  water(top: number, show = 1): void {
+  /** River in front of the skyline, `top` in rows of the mid layer. `strait`: so many rows above it are painted water already, and are not mirrored. */
+  water(top: number, show = 1, strait = 0): void {
+    this.waterStrait = strait;
     this.waterShow = show;
     this.waterOn = true;
     this.waterTop = top;
@@ -519,7 +537,7 @@ export class Renderer {
     }
   }
 
-  private quads(l: Layer, from: number, to: number, w: number, h: number, into = l.target): void {
+  private quads(l: Layer, from: number, to: number, w: number, h: number, into = l.target, high = h, lit = l.parallax === 1 && l.name !== 'ui' ? 1 : 0, once = false): void {
     if (to <= from) return;
     const m = this.outing && l.name !== 'ui' ? this.outing.batchMat : this.batchMat;
     const u = m.uniforms;
@@ -528,11 +546,12 @@ export class Renderer {
     (u.uAdd!.value as THREE.Vector3).copy(l.add);
     (u.uFog!.value as THREE.Vector3).copy(l.fog);
     (u.uHaze!.value as THREE.Vector3).copy(l.haze);
-    u.uLit!.value = l.parallax === 1 && l.name !== 'ui' ? 1 : 0;
+    u.uLit!.value = lit;
+    m.stencilWrite = once;
     m.uniformsNeedUpdate = true;
     this.batchMesh.material = m;
     this.batch.geometry.setDrawRange(from * 6, (to - from) * 6);
-    this.bind(into, w, h);
+    this.bind(into, w, high);
     this.gl.render(this.batchScene, this.camera);
     this.drawCalls++;
   }
@@ -569,6 +588,7 @@ export class Renderer {
     this.heights.needsUpdate = true;
     this.lights.render(gl, w, h);
     this.halo = this.drawGlow(air, w, h);
+    if (this.outing && this.outing.wet.x > 0) this.drawMirror(w, h);
 
     gl.setClearColor(0x000000, 0);
     for (const n of LAYER_NAMES) {
@@ -581,16 +601,16 @@ export class Renderer {
       const lw = ui ? this.uiW : w;
       const lh = ui ? this.uiH : h;
       this.bind(l.target, lw, lh);
-      gl.clear(true, false, false);
+      gl.clear(true, false, l.target.stencilBuffer);
       for (let i = 0; i < l.taken; i++) {
-        const { at, share, road } = l.takes[i]!;
+        const { at, share, road, once } = l.takes[i]!;
         const to = i + 1 < l.taken ? l.takes[i + 1]!.at : l.end;
         const wet = i === 0 && n === 'mid' && this.waterOn;
         if (to <= at && !wet && !road) continue;
         const own = l.target;
         // Seen from behind, only the sides of the street rush by, and weaker machines go without.
         const rushed = this.outing !== null && !ui && !road && share > 0 && this.outing.shutter > 0 && !this.blur.coarse;
-        const smeared = rushed || (!ui && !this.outing && this.blur.smear(l.parallax, share, this.smear, road));
+        const smeared = rushed || (!ui && !this.outing && this.blur.smear(l.parallax, this.smear, road));
         if (smeared) {
           l.target = this.exposure;
           this.bind(l.target, w, h);
@@ -599,7 +619,7 @@ export class Renderer {
         if (wet) this.drawWater(air, time, w, h);
         if (road && this.outing) this.drawStreet(l.target, time, w, h);
         else if (road) this.drawTerrain(air, time, w, h);
-        else this.quads(l, at, to, lw, lh);
+        else this.quads(l, at, to, lw, lh, l.target, lh, undefined, once);
         if (smeared) {
           l.target = own;
           if (rushed) this.rush(own, air.night, w, h);
@@ -619,11 +639,30 @@ export class Renderer {
     const { glow } = this.lights;
     const u = this.batchMat.uniforms;
     u.uOnlyGlow!.value = this.skyMat.uniforms.uOnlyGlow!.value = 1;
+    this.skyMat.uniforms.uSets!.value = this.outing && this.outing.river.w > 0 ? this.outing.river.y : h;
     this.pass(this.skyMat, glow, w, h);
     for (const n of ['clouds', 'skyline', 'far', 'mid', 'street'] as const) this.quads(this.layers[n], this.layers[n].start, this.layers[n].end, w, h, glow);
     u.uOnlyGlow!.value = this.skyMat.uniforms.uOnlyGlow!.value = 0;
     this.lights.soften(this.gl, w, h, air.blaze > 0.05 ? this.sunAt.set(air.sunX * w, air.sunY * air.horizon, air.sunR) : null);
     return k;
+  }
+
+  /** What a wet road shows: everybody and everything on the street once more, upside down from where it stands. The road itself makes smears of it. */
+  private drawMirror(w: number, h: number): void {
+    const { batchMat, mirror } = this.outing!;
+    const u = batchMat.uniforms;
+    const high = Math.ceil(this.allocH / 2);
+    if (mirror.width !== this.allocW || mirror.height !== high) mirror.setSize(this.allocW, high);
+    this.bind(mirror, w, h >> 1);
+    this.gl.setClearColor(0x000000, 0);
+    this.gl.clear(true, false, false);
+    // What the lamps throw on the street lies elsewhere in this picture, and so does the edge of light around everybody.
+    const rim = u.uRim!.value as THREE.Vector4;
+    u.uRim!.value = NONE;
+    u.uFlip!.value = 1;
+    for (const n of ['street', 'front'] as const) this.quads(this.layers[n], this.layers[n].start, this.layers[n].end, w, h, mirror, h >> 1, 0);
+    u.uFlip!.value = 0;
+    u.uRim!.value = rim;
   }
 
   /** Lays the exposure over its layer, drawn out along the way it moved. */
@@ -656,13 +695,15 @@ export class Renderer {
     u.uFarTex!.value = this.layers.far.target.texture;
     (u.uView!.value as THREE.Vector2).set(w, h);
     u.uTop!.value = this.waterTop;
+    u.uStrait!.value = this.waterStrait;
     u.uShow!.value = this.waterShow;
     u.uTime!.value = time;
     u.uScroll!.value = this.layers.mid.ix;
     (u.uDeep!.value as THREE.Vector3).copy(air.water);
     (u.uGlint!.value as THREE.Vector3).copy(air.glint);
     u.uSparkle!.value = air.sparkle;
-    u.uSunX!.value = (air.moon > 0.4 ? air.moonX : air.sunX) * w;
+    // The path of light lies under whichever of the two shines brighter.
+    u.uSunX!.value = (air.moon > air.halo ? air.moonX : air.sunX) * w;
     this.pass(this.waterMat, this.layers.mid.target, w, h);
   }
 
@@ -694,6 +735,9 @@ export class Renderer {
     const u = streetMat.uniforms;
     tableTexture.needsUpdate = true;
     u.uShutter!.value = this.outing!.shutter;
+    u.uSkyTex!.value = this.sky.texture;
+    (u.uSammyAt!.value as THREE.Vector2).set(this.sammy.x + MARGIN, this.sammy.y + MARGIN);
+    u.uSammySize!.value = this.sammy.size;
     (u.uView!.value as THREE.Vector2).set(w, h);
     (u.uMul!.value as THREE.Vector3).copy(l.mul);
     (u.uAdd!.value as THREE.Vector3).copy(l.add);
@@ -734,6 +778,7 @@ export class Renderer {
       full[i] = l.full ? 1 : 0;
     }
     (u.uSammyAt!.value as THREE.Vector2).set(sammy.x, sammy.y);
+    u.uSammySize!.value = sammy.size;
     u.uSammyOn!.value = sammy.on;
     (u.uSammyMul!.value as THREE.Vector3).copy(air.hero);
     (u.uSammyAdd!.value as THREE.Vector3).copy(air.rim);

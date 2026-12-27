@@ -97,16 +97,17 @@ const beacon = (): Bitmap => {
   return b;
 };
 
-/** River, pier and the other shore. The sun goes down behind it; the middle stays open for it. */
+/** The other shore of the river, the piers and two boats. The sun goes down behind it; the middle stays open for it. The water itself is alive: it is in `street.frag.glsl`, where their feet hang upside down in it. */
 const river = (): Bitmap => {
-  const w = 480;
+  // At the quay there are no houses left to hide its ends: as wide as the picture on the widest phone held sideways, and a bit.
+  const w = 680;
   const b = new Bitmap(w, 34);
   const m = w / 2;
   // The hills of the other side, with a few towers on them.
   for (let x = 0; x < w; x++) {
     const from = Math.abs(x - m);
     const y = Math.round(13 - Math.min(7, from * 0.03) - Math.sin(x * 0.031) * 2 - Math.sin(x * 0.011 + 1) * 2);
-    b.rect(x, y, 1, 24 - y, 0x7a3f74).rect(x, y, 1, 1, 0xffa64a, GLOW);
+    b.rect(x, y, 1, 20 - y, 0x7a3f74).rect(x, y, 1, 1, 0xffa64a, GLOW);
   }
   const rng = new Rng(9);
   for (let x = 8; x < w; x += rng.int(12, 30)) {
@@ -115,16 +116,6 @@ const river = (): Bitmap => {
     const t = rng.int(5, 9);
     b.rect(x, 12 - h + 2, t, h + 6, 0x683766).rect(x < m ? x + t - 1 : x, 12 - h + 2, 1, h + 4, 0xffa64a, GLOW).rect(x, 12 - h + 2, t, 1, 0xffc86a, GLOW);
     if (rng.chance(0.5)) b.rect(x + 2, 12 - h + 6, 1, 1, LAMP, GLOW);
-  }
-  b.rect(0, 20, w, 14, 0x94506e);
-  for (let j = 0; j < 14; j++) {
-    // The road of light on the water gets wider towards us.
-    const half = 14 + j * 4;
-    for (let x = 0; x < w; x += 4) {
-      const from = Math.abs(x + 2 - m);
-      const on = from < half ? 0.85 : 0.42 * Math.exp(-(from - half) / 150);
-      if (rng.chance(on)) b.rect(x + rng.int(-1, 1), 20 + j, rng.int(3, 7), 1, from < half * 0.6 ? 0xfff0b0 : from < half * 1.3 ? 0xffc86a : 0xf0805e, GLOW);
-    }
   }
   // A pier on each side, a sailing boat, the ferry.
   for (const [x, t] of [[m - 210, 130], [m + 78, 150]] as const) {

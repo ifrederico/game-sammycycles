@@ -5,8 +5,10 @@ import { Scout } from './Scout.ts';
 /** A button beside the one that does everything: the boost, the back wheel, the front wheel. */
 export type Knob = 'boost' | 'back' | 'forward';
 
-/** What has been explained, once and for all: the one button in one line, each of the others without a word. Kept from ride to ride. */
+/** What needs no explaining any more: the one button once its line has been up, each of the others once he has really used it. Kept from ride to ride. */
 export type Told = Record<'ride' | Knob, boolean>;
+
+const KNOBS: readonly Knob[] = ['boost', 'back', 'forward'];
 
 export const untold = (): Told => ({ ride: false, boost: false, back: false, forward: false });
 
@@ -38,8 +40,8 @@ const CLEAR = 4;
 const CLIMB = 0.25;
 
 /**
- * Knows when one of the other buttons would do him good for the first time. Then a quiet ring lies around it for a moment: once for each
- * button in the life of a player, and never for one that he has found by himself. About the one button that matters it has nothing to say.
+ * Knows when one of the other buttons would do him good. Then a quiet ring lies around it for a moment: at most once a ride for each button,
+ * and never again once he has used it. About the one button that matters it has nothing to say.
  */
 export class Coach {
   /** The button with the ring. */
@@ -47,13 +49,22 @@ export class Coach {
   private readonly scout = new Scout();
   /** Seconds the ring has been there. */
   private age = 0;
-  private rest = 0;
+  private pause = 0;
   private look = 0;
   private boosted = 0;
+  /** The buttons that have had their ring in this ride. */
+  private readonly rung = new Set<Knob>();
 
   reset(): void {
     this.knob = null;
-    this.age = this.rest = this.look = this.boosted = 0;
+    this.age = this.pause = this.look = this.boosted = 0;
+    this.rung.clear();
+  }
+
+  /** Has said all there is to say in this ride. */
+  rest(): void {
+    this.knob = null;
+    for (const knob of KNOBS) this.rung.add(knob);
   }
 
   /** How much of the ring around this button is to be seen, 0 to 1. */
@@ -77,24 +88,24 @@ export class Coach {
       if (this.knob === 'boost' ? bike.boosting : bike.tip * (this.knob === 'back' ? 1 : -1) > 0.05) this.age = Math.max(this.age, RING - 0.3);
       if (this.age < RING) return;
       this.knob = null;
-      this.rest = REST;
+      this.pause = REST;
     }
-    this.rest -= dt;
+    this.pause -= dt;
     this.look -= dt;
-    if (this.rest > 0 || this.look > 0 || (told.boost && told.back && told.forward)) return;
+    if (this.pause > 0 || this.look > 0 || KNOBS.every((knob) => told[knob] || this.rung.has(knob))) return;
     this.look = LOOK;
     this.knob = this.find(bike, world, told);
     if (!this.knob) return;
     this.age = 0;
-    told[this.knob] = true;
+    this.rung.add(this.knob);
   }
 
   private find(bike: BicyclePhysics, world: RideWorld, told: Told): Knob | null {
     if (bike.cx < FROM || bike.mode !== 'ground' || bike.platform || bike.under || bike.diving || bike.boosting || bike.groundTime < 0.12 || bike.wobbleTime > 0) return null;
-    if (!told.boost && bike.boostEnergy > 0.999 && this.climbs(bike, world)) return 'boost';
+    if (!told.boost && !this.rung.has('boost') && bike.boostEnergy > 0.999 && this.climbs(bike, world)) return 'boost';
     for (const [knob, lean] of [['back', -1], ['forward', 1]] as const) {
       // One after the other: first the one that everybody knows from the street.
-      if (!told[knob]) return this.scout.wheels(bike, world, lean, LEAD, LEAD + TRY) > UP ? knob : null;
+      if (!told[knob] && !this.rung.has(knob)) return this.scout.wheels(bike, world, lean, LEAD, LEAD + TRY) > UP ? knob : null;
     }
     return null;
   }

@@ -6,24 +6,24 @@ import { boards, boxBay, cornice, cresting, drum, finial, flight, gable, garage,
 
 /** The painted ladies. Garage and steps 24 pixels, two storeys of 36, and then the part they are famous for. */
 
-const lady = (w: number, h: number, eaves: number, coats: readonly Coat[], draw: (b: Bitmap, c: Coat, v: number) => void): House => ({
-  w, h, eaves, walls: coats.map((c) => c.wall[2]), draw: (b, i) => draw(b, coats[i]!, i),
+export const lady = (w: number, h: number, eaves: number, coats: readonly Coat[], draw: (b: Bitmap, c: Coat, v: number) => void, signs: readonly string[] = []): House => ({
+  w, h, eaves, walls: coats.map((c) => c.wall[2]), ...(signs.length ? { shops: coats.map((_, i) => signs[i % signs.length]!) } : {}), draw: (b, i) => draw(b, coats[i]!, i),
 });
 
 /** The wall behind it all, lit on the left, with a plinth of stone. */
-const wall = (b: Bitmap, y: number, c: Coat): void => {
+export const wall = (b: Bitmap, y: number, c: Coat): void => {
   boards(b, 0, y, b.w, b.h - y, c.wall);
   b.vline(0, y, b.h - y, c.trim[3]).vline(1, y, b.h - y, c.trim[2]).vline(b.w - 2, y, b.h - y, c.trim[2]).vline(b.w - 1, y, b.h - y, c.trim[1]);
 };
 
 /** A belt of shingles between two storeys. */
-const belt = (b: Bitmap, y: number, c: Coat): void => {
+export const belt = (b: Bitmap, y: number, c: Coat): void => {
   scales(b, 2, y, b.w - 4, 8, c.scale);
   ledge(b, 0, y - 2, b.w, 2, c.trim, -1);
   ledge(b, 0, y + 8, b.w, 2, c.trim, c.wall[1]);
 };
 
-const blind = (c: Coat): number => mix(c.trim[2], c.scale[2], 0.25);
+export const blind = (c: Coat): number => mix(c.trim[2], c.scale[2], 0.25);
 
 export const LADIES: Readonly<Record<string, House>> = {
   /** One great gable with the sun rising in it. */

@@ -64,6 +64,29 @@ const rgb = (hex: number, out: Vector3): Vector3 => out.set((hex >> 16) / 255, (
 const tmpA = new Vector3();
 const tmpB = new Vector3();
 
+/** Metres in which the sun goes on to where a neighborhood wants it, and in which it sets before the night. */
+const SUN_WAY = 400;
+const SUN_SETS = 380;
+/** So far down that every roof hides it. */
+const GONE = 1.12;
+
+/**
+ * Where the sun stands: x, y and radius. The light changes at a border, within a few seconds. The sun must not: it takes over from the last place
+ * exactly where it stood and wanders on slowly, from the right to the left as the day goes by. `into`: metres since this place has begun, `left`: metres
+ * until it ends, `last` and `next`: the hours before and after it.
+ */
+export const sunAt = (last: Hour | undefined, now: Hour, next: Hour | undefined, into: number, left: number): readonly [number, number, number] => {
+  const up = (h: Hour | undefined): boolean => !!h && h.sun[2] > 0;
+  if (!up(now)) {
+    // It has set already, and goes on down behind the roofs.
+    return up(last) ? [last!.sun[0], lerp(GONE, 1.4, smoothstep(0, 160, into)), last!.sun[2]] : [now.sun[0], now.sun[1], now.sun[2]];
+  }
+  const k = last ? smoothstep(0, SUN_WAY, into) : 1;
+  const from = up(last) ? last!.sun : [now.sun[0], 1.25, now.sun[2]];
+  const y = lerp(from[1]!, now.sun[1], k);
+  return [lerp(from[0]!, now.sun[0], k), next && !up(next) ? lerp(y, GONE, smoothstep(SUN_SETS, 0, left)) : y, lerp(from[2]!, now.sun[2], k)];
+};
+
 /** The blended light of this very moment, in the form the shaders want it. */
 export class Atmosphere {
   readonly sky = Array.from({ length: 5 }, () => new Vector3());
@@ -110,8 +133,8 @@ export class Atmosphere {
   wet = 0;
   snow = 0;
 
-  /** Blend of two hours with the weather laid over it. */
-  set(a: Hour, b: Hour, t: number, w: Skies): void {
+  /** Blend of two hours with the weather laid over it. `sun` says where the sun stands (x, y, radius) when it goes its own way, see `sunAt`. */
+  set(a: Hour, b: Hour, t: number, w: Skies, sun?: readonly [number, number, number]): void {
     const mixHex = (x: number, y: number, out: Vector3): Vector3 => out.copy(rgb(x, tmpA)).lerp(rgb(y, tmpB), t);
     const mixRgb = (x: RGB, y: RGB, out: Vector3): Vector3 => out.set(lerp(x[0], y[0], t), lerp(x[1], y[1], t), lerp(x[2], y[2], t));
     for (let i = 0; i < 5; i++) mixHex(a.sky[i]!, b.sky[i]!, this.sky[i]!);
@@ -131,6 +154,7 @@ export class Atmosphere {
     this.sunX = near ? lerp(a.sun[0], b.sun[0], t) : s.sun[0];
     this.sunY = near ? lerp(a.sun[1], b.sun[1], t) : s.sun[1] + (0.5 - Math.abs(t - 0.5)) * 2 * (1.25 - s.sun[1]);
     this.sunR = near ? lerp(a.sun[2], b.sun[2], t) : s.sun[2];
+    if (sun) [this.sunX, this.sunY, this.sunR] = sun;
     this.halo = lerp(a.sun[3], b.sun[3], t) * (1 - 0.85 * w.overcast);
     // Two nights that keep the moon in different corners: it sets in one before it rises in the other.
     const m = t < 0.5 ? a.moon : b.moon;

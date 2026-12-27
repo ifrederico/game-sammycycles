@@ -2,6 +2,7 @@ import type { Atlas, Sprite } from '../art/Atlas.ts';
 import { PPM } from '../game/GameConfig.ts';
 import type { Wind } from '../world/Wind.ts';
 import type { LayerName, Renderer } from './Renderer.ts';
+import { Rings } from './Rings.ts';
 
 const MAX = 700;
 
@@ -31,6 +32,8 @@ export interface Spray {
   front?: boolean;
   /** Stops at this height. */
   floor?: number;
+  /** Comes off the road and never sinks into it: over rising ground it slides along on top. */
+  road?: boolean;
   flutter?: number;
   /** 0..1, how much of the wind in the street it takes, slipstream and all. Needs `drag`. */
   airy?: number;
@@ -61,6 +64,7 @@ export class Particles {
   private readonly flags = new Uint8Array(MAX);
   private readonly frames: (readonly Sprite[] | null)[] = new Array(MAX).fill(null);
   private next = 0;
+  readonly rings = new Rings();
   /** 0..1, from the reduced-effects setting and the frame-rate governor. */
   density = 1;
   private seed = 1;
@@ -92,6 +96,7 @@ export class Particles {
   /** Nothing in the air, and the next ride blows up its dust just like the last one with the same course. */
   clear(): void {
     this.life.fill(0);
+    this.rings.clear();
     this.next = 0;
     this.seed = 1;
   }
@@ -121,11 +126,12 @@ export class Particles {
       this.flutter[i] = s.flutter ?? 0;
       this.airy[i] = s.airy ?? 0;
       this.frames[i] = s.frames && s.frames.length ? s.frames : null;
-      this.flags[i] = (s.front === false ? 0 : 1) | (s.loop ? 2 : 0) | (s.shrink ? 4 : 0);
+      this.flags[i] = (s.front === false ? 0 : 1) | (s.loop ? 2 : 0) | (s.shrink ? 4 : 0) | (s.road ? 8 : 0);
     }
   }
 
   update(dt: number, wind: number, street?: Wind): void {
+    this.rings.update(dt);
     for (let i = 0; i < MAX; i++) {
       if (this.life[i]! <= 0) continue;
       const age = (this.age[i]! += dt);
@@ -149,6 +155,14 @@ export class Particles {
       this.x[i]! += (this.vx[i]! + (f > 0 ? Math.sin(age * 5 + i) * f * 1.4 : 0)) * dt;
       this.y[i]! += this.vy[i]! * dt;
       this.angle[i]! += this.spin[i]! * dt;
+      if (this.flags[i]! & 8) {
+        const least = this.rings.road(this.x[i]!) + (this.frames[i] ? 0.3 : 0.08);
+        if (this.y[i]! < least) {
+          this.y[i] = least;
+          this.vy[i] = Math.max(0, this.vy[i]!);
+        }
+        continue;
+      }
       if (this.y[i]! < this.floor[i]!) {
         this.y[i] = this.floor[i]!;
         this.vy[i]! *= -0.3;
@@ -160,6 +174,7 @@ export class Particles {
 
   /** `front` picks the half that flies in front of Sammy. */
   draw(r: Renderer, layer: LayerName, front: boolean): void {
+    this.rings.draw(r, layer, front);
     const l = r.layers[layer];
     const b = r.batch;
     b.pen();

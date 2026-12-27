@@ -1,4 +1,5 @@
 import type { Atlas } from '../art/Atlas.ts';
+import { torn } from '../art/bay/goldengate/fog.ts';
 import { Bitmap } from '../art/Bitmap.ts';
 import { PPM } from '../game/GameConfig.ts';
 import type { Session } from '../game/Session.ts';
@@ -9,7 +10,6 @@ import { clamp01, lerp, smoothstep } from '../utils/Math.ts';
 import { hash2 } from '../utils/Random.ts';
 import type { Track } from './Track.ts';
 
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 /** Length, height, and the bumps along the top of each bank. */
 const BANKS = [[176, 34, 5], [138, 26, 4], [212, 40, 7]] as const;
 /** Width of a column of valley mist in pixels, and how many columns share one look at the hills. */
@@ -20,18 +20,19 @@ const FADE = 11;
 /** The lake gets thicker in steps: share of its depth, and what that step adds. */
 const BANDS = [[1, 0.24], [0.68, 0.22], [0.36, 0.2]] as const;
 
-/** Long, flat-bottomed banks. They thin out in a dither, because half a pixel of fog does not exist. */
+/** Long, low banks that hold together in the middle. Towards the ends, the top and the ground the wind has pulled them into strands; single dots would look like sand. */
 export const drawMist = (atlas: Atlas): void => {
   BANKS.forEach(([w, h, bumps], n) => {
     const b = new Bitmap(w, h);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const u = x / (w - 1);
-        const top = 0.42 + 0.2 * Math.sin(u * bumps * Math.PI + n * 1.7) + 0.12 * Math.sin(u * bumps * 5.3 + n);
-        const ends = smoothstep(0, 0.3, u) * smoothstep(1, 0.7, u);
         const v = y / (h - 1);
-        const thick = ends * (smoothstep(top - 0.34, top + 0.26, v) - 0.55 * smoothstep(0.82, 1, v));
-        if (thick > (BAYER[(y % 4) * 4 + (x % 4)]! + 0.5) / 16) b.px(x, y, 0xffffff);
+        const top = 0.44 + 0.16 * Math.sin(u * bumps * Math.PI + n * 1.7) + 0.1 * Math.sin(u * bumps * 5.3 + n);
+        const ends = smoothstep(0, 0.4, u) * smoothstep(1, 0.6, u);
+        const thick = ends * smoothstep(top - 0.4, top + 0.3, v) * (1 - 0.8 * smoothstep(0.72, 1, v)) * 1.25;
+        const hole = 0.12 + 0.86 * torn(x, y, 60 + n * 7);
+        if (thick > hole) b.px(x, y, thick > hole + 0.34 ? 0xffffff : 0xe4eaf2);
       }
     }
     atlas.add(`mist-${n}`, b, w >> 1, h - 4);
@@ -58,7 +59,7 @@ export class Mist {
     return (c(haze.x) << 16) | (c(haze.y) << 8) | c(haze.z);
   }
 
-  /** Banks in front of everything a layer holds so far. `row` is the height in question at a layer pixel. */
+  /** Banks in front of everything a layer holds so far. `row` is the height they lie at above the sea, at a pixel of the layer. */
   banks(r: Renderer, name: LayerName, air: Atmosphere, amount: number, time: number, row: (wx: number) => number, rise: number): void {
     if (amount < 0.12) return;
     const l = r.layers[name];
@@ -75,7 +76,7 @@ export class Mist {
         if (h % 100 > 78) continue;
         const wx = Math.round(k * step + ((h >>> 7) % 60) - drift);
         const s = this.atlas.get(`mist-${(h >>> 13) % BANKS.length}`);
-        b.sprite(s, l.X(wx), Math.round(row(wx) - rise * tier - ((h >>> 17) % 9)), (h & 1) === 1);
+        b.sprite(s, l.X(wx), Math.round(l.Y(row(wx))) - rise * tier - ((h >>> 17) % 9), (h & 1) === 1);
       }
     }
     b.pen();

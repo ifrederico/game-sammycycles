@@ -4,7 +4,9 @@
  *     york:<evening>[:<CLUMSY|CASUAL|GOOD|PERFECT>[:<seed>]]   a ride out from the red light to half a minute behind the river
  *     hills:<stage>[:<seconds>[:<seed>]]                       from this neighbourhood on (0 to 9), with somebody on the bike who is good, but no machine
  *     title[:<seconds>]
- * TUNE='{"gravity":20}' lets the bicycle ride with other numbers on the hills (see src/physics/PhysicsConfig.ts).
+ *     deeds:<stage>[:<seconds>[:<seed>]]                       every deed of the hills over and over to the song of this neighbourhood: how big is the answer to it?
+ * TUNE='{"gravity":20}' lets the bicycle ride with other numbers on the hills (see src/physics/PhysicsConfig.ts), FLIPS=0.3 turns on three jumps of ten, once or twice as the
+ * jump allows, and BEST=1200 is the distance to beat.
  * For every ride it leaves a WAV, a spectrogram and a JSON file with everything that was measured. `curves.ts` draws the loudness of all of them.
  *
  * The page gets an OfflineAudioContext instead of a real one. The clock stops at every frame of the game, the game moves on by one frame, and the
@@ -39,6 +41,10 @@ interface Told {
   squeeze: number[];
   /** Seconds, and what happened then: parts, falls, the river. */
   marks: [number, string][];
+  /** On the hills: seconds, what he has done, and how many perfect ones in a row that makes (-1: the row is over). */
+  deeds: [number, string, number][];
+  /** Seconds in which the band held its breath. */
+  breaths: [number, number][];
   /** On the hills: km/h, 60 times a second, and below zero while he flies. */
   speed: number[];
   /** Seconds in which the ride is on. */
@@ -71,7 +77,7 @@ const WIRE = `
     };
     tap(out, 0, 1);
     window.AudioContext = function () { return off; };
-    const told = { noises: [], loops: [], turned: [], squeeze: [], marks: [], speed: [], from: 0, to: seconds, info: '', band: {}, light: 0 };
+    const told = { noises: [], loops: [], turned: [], squeeze: [], marks: [], deeds: [], breaths: [], speed: [], from: 0, to: seconds, info: '', band: {}, light: 0 };
     let limit = null;
     const comp = off.createDynamicsCompressor.bind(off);
     off.createDynamicsCompressor = () => (limit = comp());
@@ -122,6 +128,9 @@ const WIRE = `
   };
   /** Whatever has been asked for in this frame is there before the clock goes on: it runs faster here than any line. */
   const need = async (A) => { for (let n = -1; n !== A.loading.size;) { n = A.loading.size; await Promise.all(A.loading.values()); } };
+  /** Since when the band holds its breath. */
+  let since = 0;
+  const hush = (A) => { const t = A.context.currentTime; if (A.holds && !since) since = t; else if (!A.holds && since) { w.told.breaths.push([since, t]); since = 0; } };
   /** Everything that has been asked for is there. */
   const there = async (A, calm = 8) => { for (let i = 0, last = -1, n = 0; i < 600 && n < calm; i++) { await new Promise((r) => setTimeout(r, 60)); n = A.buffers.size === last && A.buffers.size ? n + 1 : 0; last = A.buffers.size; } };
 `;
@@ -157,6 +166,55 @@ const york = (evening: number, skill: string, seed: number, port: number): strin
   return told;
 })()`;
 
+/** Nobody rides: he flies as far as each deed takes, one every five seconds, and comes down perfectly. */
+const deeds = (stage: number, seconds: number, seed: number, port: number): string => `(async () => {
+  ${WIRE}
+  const [{ Audio }, { DEFAULT_SETTINGS }, { SFX }] = await Promise.all(['systems/Audio', 'systems/Storage', 'systems/AudioManifest'].map((f) => import('/src/' + f + '.ts')));
+  const w = wire(${seconds}), A = new Audio({ ...DEFAULT_SETTINGS }), { told } = w;
+  A.wake();
+  w.listen(A, SFX);
+  A.place(${stage});
+  await there(A, 20);
+  let dice = ${seed};
+  const roll = () => (dice = (dice * 48271) % 2147483647) / 2147483647;
+  // Seconds in the air, metres up, hills, turns.
+  const DEEDS = { hop: [0.5, 1.5, 0, 0], 'one hill': [0.75, 4, 1, 0], 'two hills': [1.1, 6, 2, 0], flip: [1.2, 7, 1, 1], 'three hills': [1.3, 8, 3, 0], double: [1.75, 11, 2, 2], 'new best': [0, 0, 0, 0] };
+  const r = { riding: true, alone: false, speed: 21, danger: 0, grounded: true, push: 0.2, crank: 0, air: 0, boosting: false, multiplier: 2, under: false, rain: 0, paused: false, energy: 0.85, x: 0, height: 0, vy: 0, airTime: 0, feat: false, ahead: Infinity, surface: 'street', wet: 0, snow: 0 };
+  let bag = [], next = '', at = 4, row = 3;
+  w.frames(A, async (t) => {
+    if (!next) {
+      if (!bag.length) bag = Object.keys(DEEDS).map((k) => [roll(), k]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+      next = bag.pop();
+    }
+    const [air, high, hills, turns] = DEEDS[next];
+    // Up at once and down again: a road that falls away under him is left out.
+    const up = air ? 1 - (at - t) / air : -1, flies = up > 0 && up < 1;
+    r.airTime = flies ? up * air : 0;
+    r.height = flies ? 4 * high * up * (1 - up) : 0;
+    r.vy = flies ? (4 * high * (1 - 2 * up)) / air : 0;
+    r.air = Math.min(1, r.height / 14);
+    r.grounded = !flies;
+    r.feat = flies && hills > 0 && up > 0.45;
+    r.x += r.speed / 60;
+    if (t >= at) {
+      told.deeds.push([t, next + (A.holds ? ' after a breath' : ''), 0]);
+      if (next === 'new best') A.play('new-best');
+      else {
+        A.land({ quality: 'perfect', impact: 0, flips: turns }, ++row, false, hills);
+        if (turns) A.play(turns > 1 ? 'trick-double' : 'trick');
+      }
+      at += next === 'new best' ? 6.5 : 4.5 + roll();
+      next = '';
+    }
+    A.update(r, 1 / 60);
+    hush(A);
+    await need(A);
+  });
+  await w.done(${port});
+  told.info = told.deeds.length + ' deeds';
+  return told;
+})()`;
+
 /** The whole game without painting. */
 const hills = (stage: number, seconds: number, seed: number, title: boolean, port: number): string => `(async () => {
   ${WIRE}
@@ -170,7 +228,7 @@ const hills = (stage: number, seconds: number, seed: number, title: boolean, por
   const roll = () => (dice = (dice * 48271) % 2147483647) / 2147483647;
   if (!${title}) {
     g.stack.length = 0; g.input.menus = false; g.state.to('ride');
-    g.begin({ mode: 'endless', seed: ${seed}, stage: ${stage}, route: null, stay: false, intro: false, auto: false, best: 1e9 });
+    g.begin({ mode: 'endless', seed: ${seed}, stage: ${stage}, route: null, stay: false, intro: false, auto: false, best: ${Number(process.env.BEST ?? 1e9)} });
   }
   g.renderer.render = () => {};
   A.wake();
@@ -181,10 +239,48 @@ const hills = (stage: number, seconds: number, seed: number, title: boolean, por
   const near = g.effects.onStage.bind(g.effects);
   g.effects.onStage = (s, c) => { told.marks.push([w.off.currentTime, STAGES[s].name.toLowerCase()]); near(s, c); };
   const fell = g.effects.onCrash.bind(g.effects);
-  g.effects.onCrash = (c) => { told.marks.push([w.off.currentTime, 'fall']); fell(c); };
-  let late = 0, wheel = 0, boost = false;
+  g.effects.onCrash = (c) => { told.marks.push([w.off.currentTime, 'fall']); told.deeds.push([w.off.currentTime, 'fall', -1]); fell(c); };
+  /** What he does, by its name: the bigger it is, the more there has to be to hear. "row" says how many perfect ones in a row, 0 if this was none of them, and -1 if it is over. */
+  const deed = (name, row = 0) => told.deeds.push([w.off.currentTime, name, row]);
+  const { onLand, onBest, onOneWheel } = g.effects;
+  g.effects.onLand = function (l, row, raised, hills) {
+    const n = Math.abs(l.flips);
+    if (l.airtime > 0.16) deed(l.quality === 'poor' ? 'poor' : n > 1 ? 'double' : n ? 'flip' : l.quality !== 'perfect' ? 'not quite' : hills > 2 ? 'three hills' : hills > 1 ? 'two hills' : hills ? 'one hill' : 'hop', l.quality === 'perfect' ? row : l.quality === 'poor' ? -1 : 0);
+    onLand.apply(this, arguments);
+  };
+  g.effects.onBest = function () { deed('new best'); onBest.apply(this, arguments); };
+  g.effects.onOneWheel = function (m) { if (m >= 15) deed('one wheel'); onOneWheel.apply(this, arguments); };
+  const { BicyclePhysics } = await import('/src/physics/BicyclePhysics.ts');
+  const ghost = new BicyclePhysics();
+  ghost.ghost = true;
+  /** What becomes of a turn if he leans for so many seconds from here on. */
+  const turns = (hold, lean) => {
+    const { bike, track } = g.session, how = { dive: false, lean: 0, boost: false };
+    for (const [k, v] of Object.entries(bike)) if (typeof v !== 'object' && typeof v !== 'function') ghost[k] = v;
+    ghost.platform = bike.platform;
+    ghost.loop = bike.loop;
+    ghost.ghost = true;
+    let done = 0, over = false;
+    ghost.listener = new Proxy({}, { get: (_, k) => k === 'onLand' ? (b, l) => { over = true; done = l.quality === 'poor' ? 0 : Math.abs(l.flips); } : k === 'onCrash' ? () => { over = true; } : () => {} });
+    for (let t = 0; t < 4 && !over; t += 1 / 120) { how.lean = t < hold ? lean : 0; ghost.step(how, track, 1 / 120); }
+    return done;
+  };
+  const plan = (n, lean) => { const good = []; for (let h = 0.3; h < 2; h += 0.05) if (turns(h, lean) === n) good.push(h); return good[good.length >> 1] ?? 0; };
+  let late = 0, wheel = 0, boost = false, flew = false, hold = 0, way = 0;
   const drive = () => {
     const d = pilot.decide(g.session.bike, g.session.track, 1 / 60), { bike } = g.session, { ride } = g.input;
+    const flies = bike.mode === 'air';
+    if (flies && !flew && hold <= 0 && ${Number(process.env.FLIPS ?? 0)} && roll() < ${Number(process.env.FLIPS ?? 0)}) {
+      way = roll() < 0.6 ? -1 : 1;
+      hold = plan(2, way) || plan(1, way);
+    }
+    flew = flies;
+    if (hold > 0) {
+      hold -= 1 / 60;
+      ride.dive = false;
+      ride.lean = hold > 0 ? way : 0;
+      return;
+    }
     // A thumb that is a little late every now and then, a boost when there is one, and a wheelie on a good stretch.
     if (d.dive !== ride.dive && --late < 0) { ride.dive = d.dive; late = roll() < 0.5 ? 0 : Math.floor(roll() * 7); }
     boost = boost ? roll() > 0.02 : roll() < 0.004;
@@ -192,7 +288,7 @@ const hills = (stage: number, seconds: number, seed: number, title: boolean, por
     wheel = wheel > 0 ? wheel - 1 : bike.mode === 'ground' && roll() < 0.0016 ? 70 : 0;
     ride.lean = wheel > 0 ? -1 : d.lean;
   };
-  if (!${title}) w.frames(A, async () => { g.session.helmets = 3; g.advance(1 / 60, 60, drive); told.speed.push(Math.round(g.session.speed * 3.6) * (g.session.bike.mode === 'air' ? -1 : 1)); await need(A); });
+  if (!${title}) w.frames(A, async () => { g.session.helmets = 3; g.advance(1 / 60, 60, drive); told.speed.push(Math.round(g.session.speed * 3.6) * (g.session.bike.mode === 'air' ? -1 : 1)); hush(A); await need(A); });
   else w.frames(A, () => g.advance(1 / 60, 60));
   await w.done(${port});
   const s = g.session.scoring.stats;
@@ -231,6 +327,39 @@ const tuning = (told: Told): string => {
     }
   }
   return count ? `${count} tuned noises: ${((chord / notes) * 100).toFixed(0)} % of their notes in the chord, ${((bad / notes) * 100).toFixed(0)} % foreign to it, ${off} off the beat` : 'no tuned noises';
+};
+
+/** How much louder it gets within 1.2 seconds of whatever he has done (LU over the 1.2 before), from the smallest to the biggest; and whether one hears a row grow. */
+const answers = (told: Told, blink: readonly number[], music: Float32Array, mix: Float32Array): string[] => {
+  const by = new Map<string, number[]>();
+  for (const [t, name] of told.deeds) {
+    const i = Math.round(t * 10), before = blink.slice(Math.max(0, i - 12), i), after = blink.slice(i, i + 12);
+    if (before.length === 12 && after.length === 12) by.set(name, [...(by.get(name) ?? []), Math.max(...after) - before.reduce((p, q) => p + q, 0) / 12]);
+  }
+  const mean = (x: readonly number[]): number => x.reduce((p, q) => p + q, 0) / x.length;
+  const list = [...by].sort((x, y) => mean(x[1]) - mean(y[1])).map(([k, v]) => `${k} ${mean(v).toFixed(1)} (${v.length})`);
+  // The highest note within half a second of a landing is the one that stays in the ear.
+  let last = 0, count = 0, lower = 0, deep = 0;
+  const tops: number[][] = [];
+  let n = 0;
+  for (const [t, , row] of told.deeds) {
+    if (row <= 0) { if (row) last = n = 0; continue; }
+    const notes = told.noises.filter((s) => s.name === 'chime' && s.at >= t && s.at < t + 0.5).map((s) => NOTES_IN[s.file.replace(/^audio\/sfx-|\.mp3$/g, '')]![0]! + 12 * Math.log2(s.rate));
+    if (!notes.length) continue;
+    const top = Math.round(Math.max(...notes));
+    if (n++) { count++; if (top < last) { lower++; deep = Math.max(deep, last - top); } }
+    (tops[n] ??= []).push(top);
+    last = top;
+  }
+  const held = told.breaths.map(([a, b]) => b - a);
+  // How quiet that is, from an eighth of a second into it to its end, against the second before.
+  const loud = (x: Float32Array, from: number, to: number): number => { let e = 0; const a = Math.round(from * RATE), b = Math.round(to * RATE); for (let i = a + 1; i < b; i++) e += (x[i]! - x[i - 1]!) ** 2; return 10 * Math.log10(e / (b - a) + 1e-12); };
+  const falls = (x: Float32Array): string => quantile(told.breaths.filter(([a, b]) => b - a > 0.3).map(([a, b]) => loud(x, a + 0.12, b) - loud(x, a - 1, a)), 0.5).toFixed(0);
+  return [
+    `answers, LU: ${list.join(', ')}`,
+    `the row: highest note of landing 1, 5, 10, 15, 20, 30: ${[1, 5, 10, 15, 20, 30].map((k) => (tops[k] ? mean(tops[k]).toFixed(0) : '-')).join(' ')}; lower than the one before in ${lower} of ${count}, by ${deep} at most`,
+    ...(held.length ? [`the band held its breath ${held.length} times, for ${Math.min(...held).toFixed(2)} to ${Math.max(...held).toFixed(2)} s, usually ${quantile(held, 0.5).toFixed(2)}: the band falls by ${falls(music)} dB, all there is to hear by ${falls(mix)}`] : []),
+  ];
 };
 
 /** What the ear would take for a fault: holes, seams that click, a limiter one can hear at work. */
@@ -281,10 +410,10 @@ const listen = async (browser: Browser, ride: string): Promise<void> => {
   await page.setViewport({ width: 390, height: 700 });
   const began = performance.now();
   let told: Told;
-  if (kind === 'york') {
+  if (kind === 'york' || kind === 'deeds') {
     // Any file of the server will do: this is only to be at home there.
     await page.goto(`${url}src/systems/Music.ts`);
-    told = await page.evaluate(york(Number(a ?? 1), b ?? 'GOOD', Number(c ?? 1), port)) as Told;
+    told = await page.evaluate(kind === 'york' ? york(Number(a ?? 1), b ?? 'GOOD', Number(c ?? 1), port) : deeds(Number(a ?? 0), Number(b ?? 120), Number(c ?? 7), port)) as Told;
   } else {
     await page.goto(`${url}?debug`, { waitUntil: 'load' });
     await page.waitForFunction('window.__sammy');
@@ -326,6 +455,7 @@ const listen = async (browser: Browser, ride: string): Promise<void> => {
   const wrong = faults(told, music, all.blink, quantile(steady, 0.5));
   console.log(`  ${wrong.length ? wrong.join('; ') : 'no holes, no clicks at the seams'}`);
   console.log(`  ${tuning(told)}`);
+  if (told.deeds.length) for (const line of answers(told, all.blink, music, l)) console.log(`  ${line}`);
 
   const heard = told.noises.filter((n) => n.way === 'effects' && n.at < l.length / RATE - 0.2).map((n) => hear(n, PUBLIC, [bl, br]));
   const kinds = new Map<string, Heard[]>();

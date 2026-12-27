@@ -18,7 +18,7 @@ const TABLE: Record<string, readonly [count: number, gain: number, level: number
   'ro-raise': [3, 0.8, 0.8], 'ro-grab': [8, 0.55, -3.3], 'ro-swing': [12, 0.55, -4], 'ro-shove': [4, 0.8, -5], 'ro-paper': [4, 0.9, -5], 'ro-bread': [4, 0.9, -5.5],
   'ro-umbrella': [3, 0.8, -4.5], 'ro-fish': [4, 0.9, -1.5], 'ro-noodle': [4, 0.8, -4], 'ro-splash': [3, 0.6, -3], 'ro-yum': [4, 0.4, -1.8],
   'ro-oof': [6, 0.6, -2], 'ro-whoa': [4, 0.6, -2], 'ro-eww': [4, 0.4, -4], 'ro-pick': [4, 0.45, -4.5], 'ro-steal': [3, 0.5, -3], 'ro-break': [5, 0.7, -2.5],
-  'ro-bump': [2, 0.9, -1.5], 'ro-horn': [4, 0.6, -0.8], 'ro-bell': [4, 0.6, -1.2], 'ro-door': [3, 1.2, 1], 'ro-close': [4, 0.4, -6], 'ro-ramp': [3, 0.7, -5], 'ro-block': [1, 0.7, -2.5],
+  'ro-bump': [2, 0.9, 0.5], 'ro-horn': [4, 0.6, -0.8], 'ro-bell': [4, 0.6, -1.2], 'ro-door': [3, 1.2, 1], 'ro-close': [4, 0.4, -6], 'ro-ramp': [3, 0.7, -5], 'ro-block': [1, 0.7, -2.5],
   'ro-cheer': [4, 0.6, -1.5], 'ro-count': [1, 0.6, -4], 'ro-turn': [2, 0.6, -5], 'ro-go': [1, 0.8, -1], 'ro-finish': [1, 0.85, 0], 'ro-late': [1, 0.7, -2.5], 'ro-lap': [1, 0.4, -5], 'ro-scrape': [1, 0.3, -11], 'ro-dizzy': [2, 0.4, -6],
 };
 /** Noise and crowds hide what is saved on them. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TINY, textWidth } from '../src/art/Font.ts';
-import { GAME, comboMultiplier } from '../src/game/GameConfig.ts';
+import { BELL_ROW, GAME, comboMultiplier } from '../src/game/GameConfig.ts';
 import { paceAt } from '../src/game/Difficulty.ts';
 import { CITY_LENGTH } from '../src/world/Stages.ts';
 import { GameLoop } from '../src/game/GameLoop.ts';
@@ -52,8 +52,66 @@ const memory = (): globalThis.Storage => {
 };
 
 describe('scoring', () => {
-  it('raises the multiplier at 2, 4, 6, 10 and 20 perfect landings', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 9, 10, 19, 20, 50].map(comboMultiplier)).toEqual([1, 1, 1.5, 1.5, 2, 2, 3, 3, 5, 5, 10, 10]);
+  it('raises the multiplier at 2, 4, 6, 8 and 10 perfect landings, and no row alone gets it beyond five', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 19, 20, 500].map(comboMultiplier)).toEqual([1, 1, 1.5, 1.5, 2, 2, 3, 3, 4, 4, 5, 5, 5, 5]);
+  });
+
+  it('doubles the multiplier with a turn, for five landings after it, and another turn fills that up again', () => {
+    const s = new Scoring();
+    for (let i = 0; i < 12; i++) s.land(landing({ distance: 0 }));
+    expect(s.multiplier).toBe(5);
+    expect(s.land(landing({ flips: 1, distance: 0 }))).toBe(true);
+    const next = (l: Partial<Landing> = {}): number => {
+      s.land(landing({ distance: 0, ...l }));
+      return s.multiplier;
+    };
+    expect([next(), next(), next(), next(), next(), next()]).toEqual([10, 10, 10, 10, 5, 5]);
+    next({ flips: -1 });
+    expect([next(), next(), next({ flips: 2 }), next(), next(), next(), next(), next()]).toEqual([10, 10, 10, 10, 10, 10, 10, 5]);
+    // Only a landing that counts for the row counts here, and a bad one ends it.
+    next({ flips: 1 });
+    for (let i = 0; i < 9; i++) expect(next({ quality: 'good' })).toBe(10);
+    s.breakCombo(true);
+    expect(s.multiplier).toBe(comboMultiplier(s.streak));
+    // The results show how far it has come.
+    expect(s.highest).toBe(10);
+    s.reset();
+    expect(s.highest).toBe(1);
+  });
+
+  it('counts a perfect landing twice, in the row and in points, when the boost has shot him off the ramp', () => {
+    const after = (l: Partial<Landing>, hills: number, shot: boolean): number[] => {
+      const s = new Scoring();
+      s.land(landing({ distance: 30, ...l }), hills, shot);
+      return [s.streak, s.stats.score / s.multiplier];
+    };
+    for (const hills of [0, 2]) {
+      const [row, points] = after({}, hills, false);
+      expect(after({}, hills, true)).toEqual([row! * 2, points! * 2]);
+    }
+    expect(after({ quality: 'good' }, 0, true)).toEqual([0, 0]);
+  });
+
+  it('knows a boost that shoots him off the ramp from one that burns already, or is lit in the air', () => {
+    /** Lights it so many seconds before the wheels leave the road. */
+    const shot = (early: number): boolean => {
+      const roll = (at: number): { left: number; shot: boolean } => {
+        const s = begin({ seed: 7920, intro: false });
+        s.bike.boostEnergy = 1;
+        let left = 0;
+        for (let i = 0; i < 1200 && !left; i++) {
+          s.input.dive = s.track.ground.slope(s.bike.cx) < -0.08;
+          s.input.boost = s.time >= at;
+          s.step(PHYSICS_DT);
+          if (s.time > 2 && s.bike.mode === 'air') left = s.time;
+        }
+        if (early < 0) s.input.boost = true;
+        s.step(PHYSICS_DT);
+        return { left, shot: s.shot };
+      };
+      return roll(early < 0 ? Infinity : roll(Infinity).left - early).shot;
+    };
+    expect([shot(0.15), shot(0.7), shot(-1)]).toEqual([true, false, false]);
   });
 
   it('counts metres, multiplied by the combo', () => {
@@ -94,6 +152,31 @@ describe('scoring', () => {
     expect(s.breakCombo()).toBe(5);
     expect(s.multiplier).toBe(1);
     expect(s.stats.bestStreak).toBe(5);
+  });
+
+  it('counts every turn for three landings, and pays for it with the cube of the turns', () => {
+    const after = (flips: number): number[] => {
+      const s = new Scoring();
+      s.land(landing({ quality: 'good', distance: 0, flips }));
+      return [s.streak, s.stats.score / s.multiplier];
+    };
+    expect([0, 1, -1, 2, 3].map(after)).toEqual([[0, 0], [3, 800], [3, 800], [6, 6400], [9, 21600]]);
+  });
+
+  it('leaves half of the row to whoever has dared something, and nothing to whoever only came down badly', () => {
+    const left = (flips: number): number => {
+      const s = tireless();
+      s.scoring.streak = 47;
+      s.onLand(s.bike, landing({ quality: 'poor', flips }));
+      return s.scoring.streak;
+    };
+    expect([left(0), left(1), left(-2)]).toEqual([0, 23, 23]);
+    // A fall takes all of it, whatever he was doing.
+    const s = ride(begin(), 6);
+    s.scoring.streak = 47;
+    s.bike.safeTime = 0;
+    s.bike.crash('flip');
+    expect(s.scoring.streak).toBe(0);
   });
 
   it('pays for flips, but not for flips that end badly', () => {
@@ -182,9 +265,13 @@ describe('the road', () => {
       /** Seconds in which he has pressed uphill, on one climb or on several with little rest between them. */
       let pressed = 0;
       let climbs = false;
+      /** When he landed. */
+      let down = 0;
       s.listener = {
+        onLand: () => (down = s.time),
         onCrash: (cause) => {
-          if (mode !== 'air') expect([cause, held > 0, pressed > 0.4, climbs], where()).toEqual(['wobble', true, true, true]);
+          // It adds up, over many climbs: the last of them may be short, but no moment that nobody can see. Or he came down on it with the button held.
+          if (mode !== 'air') expect([cause, held > 0, pressed > 0.08 || s.time - down < 0.3, climbs], where()).toEqual(['wobble', true, true, true]);
         },
       };
       for (let i = 0; s.distance < 4000 && i < 500 * 120; i++) {
@@ -304,7 +391,8 @@ describe('the road', () => {
     /** Rough landings in a kilometer. At an easy pace his legs take them all, so these thumbs are fast ones. */
     const rough = (thumb: (seed: number) => Thumb): number => {
       let [n, km] = [0, 0];
-      for (const seed of [101, 505, 909]) {
+      // Three courses are not enough: one of them has two in a kilometer and the next one has none.
+      for (let seed = 101; seed <= 1212; seed += 101) {
         const s = tireless({ seed });
         s.listener = { onLand: (l) => void (l.quality === 'poor' && n++) };
         const press = thumb(seed);
@@ -316,8 +404,8 @@ describe('the road', () => {
       }
       return n / km;
     };
-    // Every mistake is one of them, and not three in a row.
-    expect(rough(late)).toBeGreaterThan(2);
+    // Two in three kilometers. It was one more in each as long as two low hills stood in front of the last leap of a neighborhood: that stretch is a long quiet slope now.
+    expect(rough(late)).toBeGreaterThan(0.6);
     expect(rough(good)).toBeLessThan(0.5);
   });
 });
@@ -337,25 +425,51 @@ describe('endless ride', () => {
     expect(s.scoring.stats.falls).toBe(3);
   });
 
-  it('gives a helmet back for a golden bell and for every thirty perfect landings in a row, but none for a lap of the city', () => {
+  it('gives a helmet back for a row of thirty, and for the next one three times as long a row every time, but none for a flip, a bell or a lap of the city', () => {
     const s = ride(begin(), 5);
-    s.helmets = 1;
-    s.track.addPickup('bell', s.bike.cx + 3, s.bike.cy + s.bike.vy * 0.15);
-    ride(s, 1.5, 'good', (q) => q.scoring.stats.bells > 0);
-    expect(s.scoring.stats.bells).toBe(1);
-    expect(s.helmets).toBe(2);
-
     const back: number[] = [];
     s.listener = { onHelmet: () => void back.push(s.scoring.streak) };
-    const row = (perfect: number): void => {
-      s.scoring.breakCombo();
-      for (let n = 0; n < perfect; n++) s.onLand(s.bike, landing());
+    const row = (perfect: number, from = 0): void => {
+      if (!from) s.scoring.breakCombo();
+      s.since = from ? s.since : 0;
+      for (let n = from; n < perfect; n++) s.onLand(s.bike, landing());
     };
     s.helmets = 1;
-    // Nearly is not enough, however often. And three are all there are.
-    for (const n of [29, 29, 95]) row(n);
-    expect([back, s.helmets]).toEqual([[30, 60], 3]);
+    // Nearly is not enough, however often. After the first one it goes on from there: ninety more, not thirty.
+    for (const n of [29, 29, 119]) row(n);
+    expect([back, s.helmets, s.goal]).toEqual([[30], 2, 120]);
+    row(120, 119);
+    expect([back, s.helmets, s.goal]).toEqual([[30, 120], 3, 390]);
+    // Three are all there are. A full row makes the way no longer then, and whoever breaks one begins that same way again.
+    row(500, 120);
+    expect([back, s.helmets, s.goal]).toEqual([[30, 120], 3, 390 + 270]);
+    s.bike.crash('impact');
+    expect([s.helmets, s.goal]).toEqual([2, 270]);
+  });
 
+  it('counts a golden bell for ten in the row, and a double flip for no helmet', () => {
+    const s = ride(begin(), 5);
+    s.helmets = 1;
+    const { streak } = s.scoring;
+    s.track.addPickup('bell', s.bike.cx + 3, s.bike.cy + s.bike.vy * 0.15);
+    let landed = 0;
+    s.listener = { onLand: () => void landed++ };
+    ride(s, 1.5, 'good', (q) => q.scoring.stats.bells > 0);
+    expect([s.scoring.stats.bells, s.helmets]).toEqual([1, 1]);
+    expect(s.scoring.streak).toBe(streak + landed + BELL_ROW);
+
+    s.scoring.breakCombo();
+    s.since = 0;
+    for (const l of [landing({ flips: 1 }), landing({ quality: 'poor', flips: 2 }), landing({ quality: 'good', flips: -2 })]) s.onLand(s.bike, l);
+    expect(s.helmets).toBe(1);
+    // It may be the last piece of the way, though.
+    s.scoring.streak = GAME.mendRow - 3;
+    s.track.addPickup('bell', s.bike.cx + 3, s.bike.cy + s.bike.vy * 0.15);
+    ride(s, 1.5, 'good', (q) => q.scoring.stats.bells > 1);
+    expect([s.scoring.stats.bells, s.helmets]).toEqual([2, 2]);
+  });
+
+  it('asks for all ten neighborhoods before it calls it a lap, wherever the ride began', () => {
     // From the wharf back to Russian Hill is no lap yet: a lap is all ten neighborhoods, wherever the ride began.
     const late = begin({ stage: 9, intro: false });
     let first = -1;
@@ -378,7 +492,7 @@ describe('endless ride', () => {
       const s = ride(begin(), 6);
       s.cycle = cycle;
       s.bike.crash('impact');
-      ride(s, GAME.crashSeconds + 0.1, 'never');
+      ride(s, GAME.crashSeconds + GAME.slideSeconds + 0.1, 'never');
       expect([s.phase, s.helmets]).toEqual(['riding', 2]);
       ride(s, seconds, 'good');
       expect(s.phase).toBe('riding');
@@ -390,11 +504,12 @@ describe('endless ride', () => {
     expect([after(0, 2), after(0, GAME.spareSeconds - 0.5), after(0, GAME.spareSeconds + 0.5), after(1, 2)]).toEqual([2, 2, 1, 1]);
   });
 
-  it('goes around again a little faster with every lap, on the same hills, and only behind the title it never does', () => {
-    expect([paceAt(0), paceAt(CITY_LENGTH)]).toEqual([1, 1]);
-    expect(paceAt(2 * CITY_LENGTH + 250)).toBeCloseTo(1.09, 2);
-    // Never more than a fifth, however long it goes on.
-    expect(paceAt(50 * CITY_LENGTH)).toBeLessThanOrEqual(1.2);
+  it('goes a little faster the further it goes, on the same hills, and only behind the title it never does', () => {
+    expect([paceAt(0), paceAt(3000)]).toEqual([1, 1]);
+    expect(paceAt(CITY_LENGTH)).toBeCloseTo(1.04, 2);
+    expect(paceAt(2 * CITY_LENGTH)).toBeCloseTo(1.3, 2);
+    // That is where it ends: any faster, and a flip would be a blur.
+    expect(paceAt(50 * CITY_LENGTH)).toBe(1.3);
     // The same ride from the same place, only that the clock of one of them believes it is the third lap.
     const seconds = (more: Partial<RideSetup>, from: number): { took: number; high: number } => {
       const s = tireless({ intro: false, ...more });
@@ -408,8 +523,8 @@ describe('endless ride', () => {
     };
     const late = 2 * CITY_LENGTH + 250;
     const [first, third] = [seconds({}, 0), seconds({}, late)];
-    expect(first.took / third.took).toBeGreaterThan(1.05);
-    expect(first.took / third.took).toBeLessThan(1.15);
+    expect(first.took / third.took).toBeGreaterThan(1.2);
+    expect(first.took / third.took).toBeLessThan(1.35);
     expect(third.high).toBeCloseTo(first.high, 0);
     expect(seconds({ auto: true }, late).took).toBeCloseTo(seconds({ auto: true }, 0).took, 1);
   });
@@ -591,10 +706,16 @@ describe('saved games', () => {
     expect(store.data.skills.boosts).toBe(8);
     // He has read all the signs there were. Nothing is explained to him again.
     expect(store.data.told).toEqual({ ride: true, boost: true, back: true, forward: true });
-    expect(store.data.goals).toEqual({ kilometre: 5, balance: 11, coffee: 12 });
+    expect(store.data.goals).toMatchObject({ kilometre: 5, balance: 11, coffee: 12 });
+    expect(Object.keys(store.data.goals).sort()).toEqual(['balance', 'coffee', 'kilometre']);
     for (const [slot, id] of [['jacket', 'crew'], ['bag', 'brick']] as const) expect(p.owns(itemsFor(slot).find((i) => i.id === id)!), id).toBe(true);
-    p.begin();
-    expect(p.check(ride(begin(), 5))).toEqual([]);
+    // Steps that are younger than the rides come with his next ones, without anything to do for them again.
+    for (const steps of [['kilometre#2'], ['kilometre#3'], []]) {
+      p.begin();
+      const s = ride(begin(), 5);
+      expect(p.check(s)).toEqual([]);
+      expect(p.reward(s).map((g) => g.id)).toEqual(steps);
+    }
     // Whatever is saved now is read again as it is.
     store.save();
     expect(new Storage(disk).data).toEqual(store.data);
@@ -642,6 +763,65 @@ describe('progress', () => {
     expect(store.data.rides).toBe(2);
   });
 
+  it('knows the best ride in points as well, whatever it was in metres', () => {
+    const store = new Storage(memory());
+    const p = new Progression(store);
+    const after = (distance: number, score: number): object => {
+      p.begin();
+      const s = begin({ best: p.bestFor('endless') });
+      Object.assign(s.scoring.stats, { distance, score });
+      const { best, bestBefore, points } = p.finish(s);
+      // It is filed once more at its end, and has not beaten itself.
+      expect(p.finish(s)).toMatchObject({ best, bestBefore, points });
+      return { best, points };
+    };
+    // The first one has nothing to beat.
+    expect(after(3000, 5000)).toEqual({ best: true, points: 0 });
+    expect(after(2000, 9000)).toEqual({ best: false, points: 4000 });
+    expect(after(2500, 8000)).toEqual({ best: false, points: 0 });
+    expect(after(4000, 9500)).toEqual({ best: true, points: 500 });
+  });
+
+  it('gives three trophies in a ride and no more, two of them on the way, the best ones first, and the others with the next rides', () => {
+    const p = new Progression(new Storage(memory()));
+    const after = (more: object, touched = true): Session => {
+      p.begin();
+      const s = begin();
+      s.touched = touched;
+      Object.assign(s.scoring.stats, more);
+      return s;
+    };
+    const much = { distance: 6000, upright: 3200, bestStreak: 45, longestJump: 71, flips: 2, doubleFlips: 1 };
+    // Nobody wins anything by sitting there, however far that gets him.
+    const idle = after(much, false);
+    expect([p.check(idle), p.reward(idle)]).toEqual([[], []]);
+    const fresh = new Progression(new Storage(memory()));
+    fresh.begin();
+    const s = begin();
+    s.touched = true;
+    Object.assign(s.scoring.stats, much);
+    const on = fresh.check(s);
+    expect(on).toHaveLength(2);
+    expect(fresh.check(s)).toEqual([]);
+    const all = [...fresh.reward(s)];
+    expect(all).toHaveLength(3);
+    expect(all.slice(0, 2)).toEqual(on);
+    for (const g of all) expect(fresh.gifts(g), g.id).not.toEqual([]);
+    // Looked at again, it is the same three.
+    expect(fresh.reward(s)).toEqual(all);
+    fresh.finish(s);
+    const later: string[] = [];
+    for (let n = 0; n < 20; n++) {
+      fresh.begin();
+      const next = begin();
+      next.touched = true;
+      const won = fresh.reward(next);
+      expect(won.length).toBeLessThanOrEqual(1);
+      later.push(...won.map((g) => g.id));
+    }
+    expect([...all.map((g) => g.id), ...later]).toEqual(expect.arrayContaining(['kilometre', 'kilometre#2', 'kilometre#3', 'upright', 'streak4', 'streak10', 'haul', 'haul#2', 'flip', 'double']));
+  });
+
   it('adds up the metres on either wheel from ride to ride', () => {
     const store = new Storage(memory());
     const p = new Progression(store);
@@ -650,18 +830,21 @@ describe('progress', () => {
     const after = (wheelie: number, nose: number, longestWheelie = 0): string[] => {
       p.begin();
       const s = begin();
+      s.touched = true;
       Object.assign(s.scoring.stats, { wheelie, nose, longestWheelie });
-      return p.check(s).map((g) => g.id);
+      return p.reward(s).map((g) => g.id);
     };
     expect(after(150, 0)).toEqual([]);
     expect(after(149, 100)).toEqual([]);
-    // The logbook has the sum. What brings the jacket is a hundred of them in one go.
+    // The logbook has the sum. What brings the jacket is thirty of them in one go.
     expect([totals.wheelie, totals.nose]).toEqual([299, 100]);
     expect(p.owns(crew)).toBe(false);
-    expect(after(130, 1, 100)).toEqual(['wheelie']);
+    // Thirty would have done. It is two steps in one, and the second comes with the next ride.
+    expect(after(130, 1, 60)).toEqual(['wheelie']);
     expect(p.owns(crew)).toBe(true);
     expect(store.data.fresh).toEqual(['frame:track', 'jacket:crew']);
-    expect(after(130, 50, 120)).toEqual([]);
+    expect(after(130, 50, 40)).toEqual(['wheelie#2']);
+    expect(after(0, 0)).toEqual([]);
     expect([totals.wheelie, totals.nose]).toEqual([559, 151]);
   });
 
@@ -704,13 +887,14 @@ describe('progress', () => {
   it('counts slices of pizza from ride to ride', () => {
     const store = new Storage(memory());
     // The rides before.
-    store.data.totals.pizzas = 185;
+    store.data.totals.pizzas = 45;
     const p = new Progression(store);
     const goal = GOALS.find((g) => g.id === 'pizza')!;
     const bakery = itemsFor('bag').find((i) => i.id === 'brick')!;
     const eat = (slices: number): string[] => {
       p.begin();
       const s = begin({ seed: 3, intro: false });
+      s.touched = true;
       for (let i = 0; i < slices; i++) {
         s.track.addPickup('pizza', s.bike.cx + 2, s.track.ground.y(s.bike.cx + 2) + 1.2);
         ride(s, 1, 'never', (q) => q.scoring.stats.pizzas > i);
@@ -719,7 +903,7 @@ describe('progress', () => {
       return p.check(s).map((g) => g.id);
     };
     expect(eat(9)).toEqual([]);
-    expect(p.progress(goal).words).toBe('194 OF 200');
+    expect(p.progress(goal).words).toBe('54 OF 60');
     expect(p.owns(bakery)).toBe(false);
     expect(eat(6)).toEqual(['pizza']);
     expect(p.owns(bakery)).toBe(true);
@@ -733,11 +917,12 @@ describe('progress', () => {
       const s = begin({ seed: 101 + n * 7919 });
       s.listener = { onRoute: (r) => p.found(r.kind) };
       ride(s, 540, 'good', (q) => q.phase === 'over');
-      won.push(...p.check(s).map((g) => g.id));
+      won.push(...p.reward(s).map((g) => g.id));
       p.finish(s);
     }
     expect(won).toContain('kilometre');
-    for (const id of ['roofs', 'taxi']) expect(won, id).not.toContain(id);
+    // The first steps come early. The last ones do not.
+    for (const id of ['roofs#6', 'taxi#3', 'air#6', 'pizza#6']) expect(won, id).not.toContain(id);
   });
 
   it('names the unfinished goal a ride came closest to', () => {

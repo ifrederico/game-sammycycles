@@ -7,12 +7,12 @@ import type { Particles } from '../../rendering/Particles.ts';
 import { SHUTTER } from '../../rendering/MotionBlur.ts';
 import { MARGIN, type Renderer } from '../../rendering/Renderer.ts';
 import { clamp, clamp01, damp, lerp, smoothstep } from '../../utils/Math.ts';
-import { BACK, CAR_SIZE, FINISH, LIGHT, PAVEMENT, PX, SECTIONS, WALL_PX, type Hand, type Happening, type Rider, type Scene } from '../Contract.ts';
+import { BACK, cameraOf, CAR_SIZE, FINISH, LIGHT, PX, SECTIONS, type Car, type Hand, type Happening, type Rider, type Scene } from '../Contract.ts';
 import { Flecks } from './Flecks.ts';
 import { CROSS, RIVER, type Stand } from './Layout.ts';
 import { SIGHT, type Lens } from './Lens.ts';
-import { GONE, Movers, type Hanging, type Kind, type Mover } from './Movers.ts';
-import { rank, rankOf } from './Order.ts';
+import { GONE, Movers, lies, spared, type Hanging, type Kind, type Mover } from './Movers.ts';
+import { flank, rank, rankOf } from './Order.ts';
 import { sized, type Sized } from './Sizes.ts';
 import { Sparks } from './Sparks.ts';
 import { HIPS, Stage } from './Stage.ts';
@@ -22,6 +22,24 @@ import { Walls } from './Walls.ts';
 const CLOSE = 4.5;
 /** How much of Sammy's way across the street the camera goes along with. */
 const FOLLOW = 0.8;
+/** Seconds a new weapon sparkles, and between one spark and the next. */
+const GETS = 0.3;
+const SPARKLES = 0.045;
+/** From the moment Sammy strikes out: seconds the camera takes care that whoever he strikes stays in the picture, metres he needs there, because he always leans away from Sammy, and how far it goes at most. */
+const LOOKS = 0.85;
+const REELS = 1;
+const GOES = 0.6;
+/** With whoever Sammy has just struck it goes further: a bare hand sends people half across the street, and that is what one wants to see. */
+const FOLLOWS = 1.2;
+/** Metres a second it goes to the side at most: from one blow to the next, on the other side, it must not jump. */
+const SWINGS = 9;
+/** Metres somebody needs who only rides there, and how far it goes for that. */
+const SITS = 0.7;
+const LEANS = 0.45;
+/** Metres in front of Sammy or behind him, and to his side, up to which somebody may be the one. */
+const MEANT = { ahead: 2.6, behind: 1.9, aside: 2.8 } as const;
+/** Where the horizon and Sammy's wheels are when he has won, as shares of the height of a wide picture: higher than on the way, as everybody rides in behind him. */
+const WON = { horizon: 0.355, wheels: 0.74 } as const;
 /** How far everything moves up when the board with the result covers the lower part of a tall picture, as a share of that part, and at most: the sun stays in it. */
 const UPWARDS = 0.66;
 const HIGHEST = 0.28;
@@ -40,13 +58,15 @@ const FULL = 15;
 const MOON = 38;
 /** Metres from which on something beside the street is a tree, or as high as one. */
 const TALL = 9;
+/** Rows from the far shore of the river, as `Far.ts` has painted it, down to the horizon: from there to the quay it is one water. */
+const SHORE = 13;
 const LAYERS = ['clouds', 'skyline', 'far', 'mid', 'street', 'front', 'near'] as const;
 
 /**
  * Draws the ride-out as it is seen from behind Sammy. Reads the scene and never changes it.
  *
  * One frame: `view.hand = back.hand; view.draw(renderer, scene, …)` (it calls `renderer.begin` itself), then Sammy's own canvas to
- * `renderer.sammy.x = view.sammyAt.x - back.cx` and `.y = view.sammyAt.y - back.cy`, then the interface, then
+ * `renderer.sammy.x = view.sammyAt.x - back.cx * view.size`, `.y = view.sammyAt.y - back.cy * view.size` and `.size = view.size`, then the interface, then
  * `renderer.render(view.air, time)`. `tools/rideout/lab.ts` does just that.
  */
 export class StreetView {
@@ -82,12 +102,18 @@ export class StreetView {
   private readonly line: { z: number; at: number; what: Mover; kind: Kind }[];
   private many = 0;
   private stand = 0;
+  /** Those beside the road who have had their turn already in this picture, before a car that hides them. */
+  private readonly early = new Set<Stand>();
   private crossing = 0;
   private scene!: Scene;
   /** What kind of evening it is. */
   mood: Mood = 'gold';
   // The camera, eased.
   private back = BACK;
+  /** How large Sammy is in the picture: 1 as he is drawn. */
+  size = 1;
+  /** How much of the way back the camera has gone, to show who has won. */
+  private away = 0;
   private x = 0;
   private ground = 0;
   private lift = 0;
@@ -104,11 +130,18 @@ export class StreetView {
   private shutter = 0;
   /** Sammy in the shade, 0..1. */
   private shaded = 0;
+  /** Seconds for which something new still sparkles in his hand. */
+  private gets = 0;
+  /** To which side Sammy strikes, whom he has struck last, seconds for which everybody looks at him, and metres the camera goes to his side so that all of him is in the picture. */
+  private side: -1 | 1 = 1;
+  private struck: Rider | null = null;
+  private looks = 0;
+  private aside = 0;
 
   constructor(atlas: Atlas) {
     this.stage = new Stage(atlas);
     this.movers = new Movers(atlas, this.stage);
-    this.sparks = new Sparks(this.flecks, this.movers.fx);
+    this.sparks = new Sparks(this.flecks, this.movers);
     this.far = SECTIONS.map((id) => CITY[id].far.flatMap((f) => {
       const art = sized(atlas, f.name);
       return art ? [{ art, x: f.x, turn: 0 }] : [];
@@ -124,9 +157,9 @@ export class StreetView {
     return this.stage.lens;
   }
 
-  /** How high above the road his name has to stand to leave his hat alone. */
-  tall(who: Rider): number {
-    return this.movers.tall(who);
+  /** Where his name has to stand in the picture to leave his hat alone. */
+  over(who: Rider): { x: number; y: number } {
+    return { x: this.lens.X(this.movers.place(who), who.z), y: this.lens.Y(who.y + this.movers.tall(who) + 0.06, who.z) };
   }
 
   /** A new ride. */
@@ -138,10 +171,15 @@ export class StreetView {
     for (const w of this.walls) w.reset();
     this.stand = this.crossing = 0;
     this.back = BACK;
+    this.size = 1;
+    this.away = 0;
     this.x = scene.sammy.x * FOLLOW;
     this.ground = lens.rise(scene.sammy.z);
     this.lift = this.trauma = this.dip = this.shaded = this.shutter = this.knock = this.knockV = 0;
     this.free = this.open = 1;
+    this.gets = this.looks = this.aside = 0;
+    this.struck = null;
+    this.movers.reset();
     this.flecks.clear();
     this.sparks.clear();
     this.finish.z = scene.course.length;
@@ -152,6 +190,12 @@ export class StreetView {
 
   private shake(k: number): void {
     this.trauma = Math.min(1, this.trauma + k);
+  }
+
+  private look(side: -1 | 1, struck: Rider | null = null): void {
+    this.side = side;
+    this.struck = struck;
+    this.looks = LOOKS;
   }
 
   /** Something happened: sparks, dust, a shake. */
@@ -166,7 +210,10 @@ export class StreetView {
       this.shake(h.who === 'sammy' ? 0.5 : 0.3);
       // It goes the way the blow goes, and comes back at once.
       this.knockV = h.side * (h.who === 'sammy' ? 4.2 : 3) * this.shakeScale;
+      if (h.by === 'sammy') this.look(h.side, scene.rivals.find((b) => b.id === h.who));
     }
+    else if (h.kind === 'swing' && h.who === 'sammy') this.look(scene.sammy.side);
+    else if (h.kind === 'pick' || h.kind === 'steal') this.gets = GETS;
     this.sparks.react(h, scene, this.stage.lens);
   }
 
@@ -183,9 +230,11 @@ export class StreetView {
     stage.w = r.viewW + MARGIN * 2;
     stage.h = r.viewH + MARGIN * 2;
     stage.time = time;
+    stage.dt = dt;
     stage.calm = calm;
     this.flecks.density = particles.density;
     this.aim(r, dt, wall);
+    this.movers.step(dt);
     this.expose(r, dt);
     this.light(r, dt);
     this.rows(r);
@@ -196,12 +245,28 @@ export class StreetView {
 
     const { sammy } = scene;
     const near = sammy.z - 0.05;
+    const armed = sammy.weapon !== null && this.hand !== null && sammy.act !== 'fall' && sammy.act !== 'sit';
+    if (armed && this.gets > 0) {
+      // Along with it, wherever the hand goes: one after the other.
+      const { x, y } = this.hand!;
+      const left = this.gets - dt;
+      if (Math.floor(this.gets / SPARKLES) !== Math.floor(left / SPARKLES)) this.sparks.shine(1, sammy.x + x / PX + Math.sign(x) * 0.3, sammy.y + y / PX + 0.2, sammy);
+      this.gets = left;
+    }
     r.open('street');
     r.streetHere();
-    this.backdrop();
+    this.early.clear();
     this.gather();
+    // All of them lie on the road, under everybody and everything.
+    r.shades(true);
+    for (let i = this.many - 1; i >= 0; i--) {
+      const { what, kind, at } = this.line[i]!;
+      this.movers.shade(what, kind, at);
+    }
+    this.movers.sammyShadow(sammy, this.tyre);
+    r.shades(false);
+    this.backdrop();
     for (const w of this.walls) w.slice(stage);
-    if (this.air.lamps > 0.3) this.neon();
     const { shutter } = r.outing!;
     if (shutter > 0) {
       const edge = stage.lens.z + RUSH;
@@ -211,8 +276,6 @@ export class StreetView {
       r.sharpen(0);
       this.paint(near, edge, 'road');
     } else this.paint(near, Infinity);
-    this.movers.sammyShadow(sammy, this.tyre);
-    const armed = sammy.weapon !== null && this.hand !== null && sammy.act !== 'fall' && sammy.act !== 'sit';
     if (armed && this.hand!.behind) this.arm();
     r.open('front');
     if (armed && !this.hand!.behind) this.arm();
@@ -228,8 +291,8 @@ export class StreetView {
   /** What Sammy holds goes over or under his own canvas. */
   private arm(): void {
     const { sammy } = this.scene;
-    this.stage.pen(sammy.x, sammy.z, 1, Math.max(0, sammy.y));
-    this.movers.weapon(sammy, this.hand!, this.sammyAt.x + MARGIN, this.sammyAt.y + MARGIN, 1, 9999);
+    this.stage.pen(sammy.x, sammy.z, spared(sammy), Math.max(0, sammy.y));
+    this.movers.weapon(sammy, this.hand!, this.sammyAt.x + MARGIN, this.sammyAt.y + MARGIN, this.size, 9999);
   }
 
   // ------------------------------------------------------------------ camera and light
@@ -238,8 +301,17 @@ export class StreetView {
     const { lens } = this.stage;
     const { sammy } = this.scene;
     this.clock += wall;
-    this.back = damp(this.back, sammy.boosting && !this.stage.calm ? CLOSE : BACK, sammy.boosting ? 5 : 2.2, dt);
+    const from = cameraOf(this.scene);
+    this.back = damp(this.back, sammy.boosting && !this.stage.calm ? CLOSE : from.back, sammy.boosting ? 5 : 2.2, dt);
+    this.away = from.size < 1 ? damp(this.away, 1, 2.2, dt) : 0;
+    this.size = lerp(1, from.size, this.away);
+    const px = PX * this.size;
     this.x = damp(this.x, sammy.x * FOLLOW, 14, dt);
+    this.looks -= dt;
+    // The blow holds the picture, but not the camera.
+    const passed = Math.max(dt, wall);
+    const aside = damp(this.aside, this.stage.calm ? 0 : this.missed(), this.looks > 0 ? 16 : 3, passed);
+    this.aside += clamp(aside - this.aside, -SWINGS * passed, SWINGS * passed);
     this.ground = damp(this.ground, lens.rise(sammy.z), 12, dt);
     // On a jump the camera goes up with him, a little late and not all the way.
     this.lift = damp(this.lift, Math.max(0, sammy.y) * 0.55, 6, dt);
@@ -253,21 +325,47 @@ export class StreetView {
     this.open = damp(this.open, this.free, 4, dt);
     const up = this.stage.wide ? 0 : Math.min(HIGHEST, UPWARDS * (1 - this.open));
     const middle = Math.round(r.viewW * 0.5 * (this.stage.wide ? this.open : 1));
-    this.half = middle / PX;
-    this.horizon = Math.round(r.viewH * (0.42 - up));
-    const wheels = Math.round(r.viewH * (0.88 - 0.1 * r.tall - up));
-    lens.f = PX * this.back;
+    this.half = middle / px;
+    this.horizon = Math.round(r.viewH * (lerp(0.42, WON.horizon, this.away) - up));
+    const wheels = Math.round(r.viewH * (lerp(0.88 - 0.1 * r.tall, WON.wheels - 0.07 * r.tall, this.away) - up));
+    lens.f = px * this.back;
     lens.cx = MARGIN + middle;
     lens.horizon = MARGIN + this.horizon + Math.sin(this.clock * 53) * 5 * t;
     this.knockV += (-420 * this.knock - 30 * this.knockV) * Math.min(wall, 1 / 30);
     this.knock += this.knockV * Math.min(wall, 1 / 30);
-    lens.x = this.x + this.knock + (Math.sin(this.clock * 61) + Math.sin(this.clock * 37.7 + 1)) * 0.06 * t;
-    lens.y = this.ground + (wheels - this.horizon) / PX + this.lift - this.dip;
+    lens.x = this.x + this.aside + this.knock + (Math.sin(this.clock * 61) + Math.sin(this.clock * 37.7 + 1)) * 0.06 * t;
+    lens.y = this.ground + (wheels - this.horizon) / px + this.lift - this.dip;
     lens.z = sammy.z - this.back;
     lens.gap = this.back;
+    lens.tame = this.away;
     lens.aim();
     this.sammyAt.x = Math.round(lens.X(sammy.x, sammy.z)) - MARGIN;
     this.sammyAt.y = Math.round(lens.Y(sammy.y, sammy.z)) - MARGIN;
+  }
+
+  /** How much of somebody who needs so much room to the side is cut off by the edge, in metres, and to which side. */
+  private missing(who: Rider, room: number, most = GOES): number {
+    const dz = who.z - this.scene.sammy.z;
+    const dx = this.movers.place(who) - this.x;
+    if (dz < -MEANT.behind) return 0;
+    return Math.sign(dx) * clamp(Math.abs(dx) + room - (this.half * (this.back + dz)) / this.back, 0, most);
+  }
+
+  /** The camera goes to whoever Sammy is striking, and one blow may well take two. Before that it leans a little towards those within his reach who ride half out of the picture. */
+  private missed(): number {
+    const { sammy, rivals } = this.scene;
+    const strikes = this.looks > 0;
+    let [least, most] = [0, 0];
+    for (const b of rivals) {
+      const dz = b.z - sammy.z;
+      const dx = b.x - sammy.x;
+      const near = !lies(b) && dz > -MEANT.behind && dz < MEANT.ahead && Math.abs(dx) < MEANT.aside && !(strikes && dx * this.side < 0);
+      if (!near && !(strikes && b === this.struck)) continue;
+      const cut = this.missing(b, strikes ? REELS : SITS, strikes && b === this.struck ? FOLLOWS : GOES);
+      least = Math.min(least, cut);
+      most = Math.max(most, cut);
+    }
+    return strikes ? least + most : clamp(least + most, -LEANS, LEANS);
   }
 
   /** The shutter stays open as long as on the hills. The road and its sides turn into streaks; whoever rides, and Sammy, stay sharp. */
@@ -301,6 +399,10 @@ export class StreetView {
     if (tower && air.moon > 0) air.moonX = (lens.cx + MOON + (tower.turn - lens.heading(lens.z)) * lens.f) / stage.w;
     const o = r.outing!;
     o.light.set(stage.sunny, lerp(LEAFY[i]!, LEAFY[i + 1]!, v - i), end + RIVER, 0.9 * air.neon * smoothstep(1.2, 2, v) * (1 - sunset));
+    // After the rain all of it lies in the road, and after dark, among the signs, some of it on any evening.
+    const night = air.neon * smoothstep(1.2, 2, v) * (1 - sunset);
+    stage.wet = this.mood === 'rain';
+    o.wet.set(Math.max(stage.wet ? 1 : 0, 0.55 * night), lens.horizon, lens.Y(0, sammy.z), 0);
     if (sunset > 0.01) {
       // The sun stands exactly where the street ends, and sinks while one rides towards it.
       const sunk = clamp01((sammy.z - end + 600) / 640);
@@ -349,7 +451,7 @@ export class StreetView {
   private rows(r: Renderer): void {
     const { stage } = this;
     const { lens, layout } = stage;
-    const { table, road } = r.outing!;
+    const { table, road, light, river } = r.outing!;
     for (let s = 0; s < SECTIONS.length; s++) {
       const c = CITY[SECTIONS[s]!].road;
       paint(road[s * 7]!, c.a);
@@ -360,6 +462,8 @@ export class StreetView {
       paint(road[s * 7 + 5]!, c.walk);
       paint(road[s * 7 + 6]!, c.walkB);
     }
+    const shore = Math.round(lens.horizon) - SHORE;
+    let quay = shore;
     let last = -1;
     for (let row = stage.h - 1; row >= 0; row--) {
       const o = row * 12;
@@ -370,6 +474,7 @@ export class StreetView {
       }
       const next = row > lens.top ? lens.rowZ[row - 1]! : z + (z - last);
       last = z;
+      if (z <= light.z) quay = row;
       const v = layout.at(z);
       this.crossing = layout.cross(z, this.crossing);
       table[o] = z;
@@ -385,53 +490,32 @@ export class StreetView {
       table[o + 10] = this.mood === 'rain' ? 1 : 0;
       table[o + 11] = stage.sunny > 0.01 ? stage.shadeEnd(z) : -999;
     }
+    const end = SECTIONS.length - 1;
+    river.set(Math.round(this.column(this.far[end]![0]!)), shore, quay, this.shows(end));
   }
 
-  /** After dark the signs lie on the road: long strokes of colour under each of them, and the walls opposite take some of it. */
-  private neon(): void {
-    const { stage } = this;
-    const { lens, r, layout } = stage;
-    const { lights } = r;
-    const k = lights.power * lights.neon;
-    for (let side = 0; side < 2; side++) {
-      const houses = layout.houses[side]!;
-      // Some are left for whoever brakes.
-      const most = lights.count + 85;
-      for (let i = this.walls[side]!.at; i < houses.length && lights.count < most; i++) {
-        const h = houses[i]!;
-        if (h.z0 - lens.z > 80) break;
-        if (!h.art) continue;
-        const out = (side ? 1 : -1) * (lens.half(h.z0) + PAVEMENT + h.back);
-        for (const q of lights.glints(h.art.levels[0]!)) {
-          if (q.window) continue;
-          const u = (q.x + h.art.ax) / h.art.w;
-          const z = h.z0 + (side ? 1 - u : u) * (h.z1 - h.z0);
-          const d = z - lens.z;
-          if (d < 4) continue;
-          const s = lens.scale(z);
-          const up = -q.y / WALL_PX;
-          const x = lens.X(out, z);
-          if (x < -40 || x > stage.w + 40) continue;
-          // A mirror under the street would show it as far below the road as it hangs above it. A rough one draws it out.
-          lights.oval(x, lens.Y(-up * 0.5, z), (0.28 * q.reach * s) / WALL_PX, (0.9 * q.reach * s) / WALL_PX + up * 0.5 * s, q.r, q.g, q.b, 0.4 * k * (1 - d / 84));
-        }
-      }
-    }
+  /** How much one sees of what stands at the end of a section. */
+  private shows(s: number): number {
+    return clamp01(1 - Math.abs(this.stage.layout.at(this.scene.sammy.z) - s) * 1.2);
+  }
+
+  /** The column of the picture in which it stands. */
+  private column(f: { x: number; turn: number }): number {
+    const { lens } = this.stage;
+    return lens.cx + f.x + (f.turn - lens.heading(lens.z)) * lens.f;
   }
 
   /** What stands at the end of the street, on the horizon. */
   private backdrop(): void {
     const { stage } = this;
     const { lens, b } = stage;
-    const v = stage.layout.at(this.scene.sammy.z);
-    const here = lens.heading(lens.z);
     for (let s = 0; s < SECTIONS.length; s++) {
-      const on = clamp01(1 - Math.abs(v - s) * 1.2);
+      const on = this.shows(s);
       if (on <= 0) continue;
       for (const f of this.far[s]!) {
-        const x = lens.cx + f.x + (f.turn - here) * lens.f;
+        const x = this.column(f);
         if (x < -f.art.w || x > stage.w + f.art.w) continue;
-        b.pen().alpha(on).fog(this.air.fog[0]!).sprite(f.art.levels[0]!, x, lens.horizon + 1);
+        b.pen().alpha(on).fog(this.air.fog[0]!).stands(lens.horizon).sprite(f.art.levels[0]!, Math.round(x), Math.round(lens.horizon) + 1);
       }
     }
   }
@@ -473,10 +557,6 @@ export class StreetView {
     const [left, right] = this.walls;
     const edge = Math.min(to, lens.z + SIGHT);
     const sides = what !== 'road';
-    let i = sides ? left.n - 1 : -1;
-    let j = sides ? right.n - 1 : -1;
-    while (i >= 0 && left.z[i]! > edge) i--;
-    while (j >= 0 && right.z[j]! > edge) j--;
     while (this.stand < stands.length && stands[this.stand]!.z < edge) this.stand++;
     while (this.stand > 0 && stands[this.stand - 1]!.z >= edge) this.stand--;
     let s = this.stand - 1;
@@ -487,21 +567,47 @@ export class StreetView {
     const { v } = this.scene.sammy;
     const low = Math.max(from, lens.z + 1.3);
     for (;;) {
-      if (what !== 'all') while (s >= 0 && stands[s]!.person === sides) s--;
-      const zi = i >= 0 ? left.z[i]! : -1e9;
-      const zj = j >= 0 ? right.z[j]! : -1e9;
-      const zs = s >= 0 ? stands[s]!.z : -1e9;
+      // The next one whose turn it is in this pass. Those left out on the way may still have to come before a car.
+      let t = s;
+      if (what !== 'all') while (t >= 0 && stands[t]!.person === sides) t--;
+      const zi = sides ? left.far : -1e9;
+      const zj = sides ? right.far : -1e9;
+      const zs = t >= 0 ? stands[t]!.z : -1e9;
       const zm = m >= 0 ? line[m]!.z : -1e9;
       const zf = f >= 0 ? flecks.z[flecks.order[f]!]! : -1e9;
       const z = Math.max(zi, zj, zs, zm, zf);
       if (z < low) return;
-      if (z === zi) left.draw(stage, i--);
-      else if (z === zj) right.draw(stage, j--);
-      else if (z === zs) this.post(stands[s--]!);
+      if (z === zi) left.next(stage);
+      else if (z === zj) right.next(stage);
+      else if (z === zs) {
+        const p = stands[t]!;
+        s = t - 1;
+        if (!this.early.has(p)) this.post(p);
+      }
       else if (z === zm) {
         const it = line[m--]!;
+        const side = it.kind === 'car' ? flank(lens, it.what as Car) : 0;
+        if (side) this.behind(it.what as Car, side, s, low, what);
         this.movers.draw(it.what, it.kind, it.at);
       } else flecks.draw(stage, flecks.order[f--]!, v);
+    }
+  }
+
+  /**
+   * A car has its turn where its bonnet is, but it hides whoever stands on its other side up to its rear bumper. They come before it, or a railing would run across its back; and
+   * before them the houses they stand in front of. `side`: the flank one sees, `s`: the next stand, `low`: where this stretch ends.
+   */
+  private behind(c: Car, side: -1 | 1, s: number, low: number, what: 'all' | 'sides' | 'road'): void {
+    const { stands } = this.stage.layout;
+    const wall = this.walls[side < 0 ? 1 : 0];
+    const rear = c.z - CAR_SIZE[c.id][1] / 2;
+    for (; s >= 0 && stands[s]!.z > rear; s--) {
+      const p = stands[s]!;
+      // The posts of this stretch have been there before everybody on the road.
+      if (p.over || (what === 'road' && !p.person && p.z > low) || this.early.has(p) || (p.x - c.x) * side > 0) continue;
+      while (wall.far > p.z) wall.next(this.stage);
+      this.early.add(p);
+      this.post(p);
     }
   }
 

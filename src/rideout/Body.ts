@@ -7,14 +7,23 @@ import { armOf } from './Weapons.ts';
 
 /**
  * Seconds from lifting a hand to the hit, and from there until it is back on the bars. Sammy is quick; the others can be seen coming, and long enough to do
- * something about it: a thumb needs 0.25 to 0.35 s until it taps.
+ * something about it: a thumb needs 0.25 to 0.35 s until it taps. How long exactly is a matter of the evening (`Evening.winds`).
  */
-export const WINDS = { sammy: 0.09, rival: 0.5 } as const;
+const WINDS = { sammy: 0.09, rival: 0.5 } as const;
+/** Share of that which a thumb that was down already may save him: the rest of it one sees. */
+const SOONER = 0.7;
+/** With less of his balance left than this he wobbles, one foot off its pedal, until he has so much of it again: the next blow is likely to be the last one. */
+const SHAKY = { from: 0.34, to: 0.5 } as const;
 const AFTER_HIT = { sammy: 0.24, rival: 0.3 } as const;
+/** A swing at thin air: so many times as long until the hand is back, and metres per second it takes, but nobody gets any slower than that by it. */
+const THIN_AIR = { late: 2, slows: 1, least: 9 } as const;
 /** Seconds of a fall: off the bicycle, sitting on the road, getting up again. */
 const DOWN = { sammy: { fall: 0.5, sit: 0.33, up: 0.32 }, rival: { fall: 1.1, sit: 1, up: 0.4 } } as const;
 /** Seconds somebody staggers after a blow. */
 const STAGGERS = { sammy: 0.32, rival: 0.5 } as const;
+/** An arm that has just swung has little strength: this share of it at once, and all of it after so many seconds of rest. */
+const TIRED = 0.3;
+const RESTS = 0.8;
 /** Leaning further than this he lets his feet rest. Sammy leans over from the first moment of a swing to the last, and would hardly get to pedal otherwise. */
 const DEEP = { sammy: 0.45, rival: 0.32 } as const;
 export const SNACK = 2.6;
@@ -23,7 +32,7 @@ const CHEERS = 1.3;
 export const SAFE = 2.5;
 /** Seconds without a blow after which the balance comes back, and how much of it per second. */
 const CATCH_BREATH = 2;
-const RECOVERS = 0.07;
+const RECOVERS = 0.04;
 /** Metres per second by which somebody who reels drops back beside Sammy. */
 const LAGS = 0.9;
 /** How hard the road takes hold of somebody who slides on it, the longer the harder. */
@@ -81,6 +90,8 @@ export class Body implements Rider {
   knock = 0;
   /** Seconds since the last blow. */
   calm = 9;
+  /** At the red light: looks at Sammy, or does what he does. */
+  nods = false;
   /** The hand has come down: whatever is in reach is hit in this step. */
   strikes = false;
   /** Where he rolls to while he is down, if anywhere. */
@@ -102,9 +113,16 @@ export class Body implements Rider {
   private hop = 0;
   shows: Look | null = null;
   waits: 'foot' | 'rolls' | 'stands' | null = null;
-  /** How long what is in his hand takes. */
+  /** Share of its strength that is in this swing, and seconds the arm has rested. */
+  force = 1;
+  private rested = 9;
+  /** How long what is in his hand takes, and how much longer until the hand is back if it has found nobody. */
   private heavy = 1;
+  private late = 1;
   private readonly kind: 'sammy' | 'rival';
+  /** Seconds from lifting a hand to the hit. */
+  winds: number;
+  shaky = false;
   /** Turns of the cranks until he lets it roll for a while, seconds of that, how often he has done it, and how fast he was in the last step. */
   private turns: number;
   private rolling = 0;
@@ -114,6 +132,7 @@ export class Body implements Rider {
   constructor(id: RiderId) {
     this.id = id;
     this.kind = id === 'sammy' ? 'sammy' : 'rival';
+    this.winds = WINDS[this.kind];
     this.turns = this.some(TEMPER[id].goes);
   }
 
@@ -124,6 +143,11 @@ export class Body implements Rider {
   /** Lifted a hand and has not struck yet. */
   get winding(): boolean {
     return this.act === 'swing' && this.at < 0.5;
+  }
+
+  /** Swings, or has just swung: the arm has not come to rest yet. */
+  get spent(): boolean {
+    return this.act === 'swing' || this.rested < RESTS;
   }
 
   /** Has a newspaper in his face. */
@@ -169,7 +193,21 @@ export class Body implements Rider {
   swing(side: -1 | 1): void {
     this.side = side;
     this.heavy = armOf(this.weapon).heavy;
+    this.late = 1;
+    this.force = lerp(TIRED, 1, clamp01(this.rested / RESTS));
+    this.rested = 0;
     this.begin('swing');
+  }
+
+  /** The thumb was down so many seconds before anybody could know that it was a tap: his hand is on its way since then. */
+  hurries(since: number): void {
+    this.clock = Math.min(since, this.winds * this.heavy * SOONER);
+  }
+
+  /** The hand has come down where nobody is. */
+  misses(): void {
+    this.late = THIN_AIR.late;
+    this.v = Math.min(this.v, Math.max(THIN_AIR.least, this.v - THIN_AIR.slows));
   }
 
   /** The answer to the blow that has just landed. `at`: metres in front of Sammy where he takes it, if it was not Sammy's. */
@@ -238,16 +276,19 @@ export class Body implements Rider {
     this.woozy = Math.max(0, this.woozy - dt);
     this.calm += dt;
     this.strikes = false;
+    // Over the line nobody is about to go down any more.
+    this.shaky = this.balance < (this.shaky ? SHAKY.to : SHAKY.from) && !this.down && !this.home;
     const reeled = this.reels;
     if (this.calm > CATCH_BREATH && !this.down) this.balance = Math.min(1, this.balance + RECOVERS * dt);
     this.knock = damp(this.knock, 0, this.reel ? this.reel.fades : 6, dt);
     if (this.reel) this.suffer(this.reel, dt);
     const { kind, clock } = this;
+    if (this.act !== 'swing') this.rested += dt;
     if (this.act === 'swing') {
       // Nobody is ever hit sooner than he can do something about it, however light the thing is.
-      const wind = WINDS[kind] * (kind === 'rival' ? Math.max(1, this.heavy) : this.heavy);
+      const wind = this.winds * (kind === 'rival' ? Math.max(1, this.heavy) : this.heavy);
       const was = this.at;
-      this.at = clock < wind ? (0.5 * clock) / wind : 0.5 + (0.5 * (clock - wind)) / (AFTER_HIT[kind] * this.heavy);
+      this.at = clock < wind ? (0.5 * clock) / wind : 0.5 + (0.5 * (clock - wind)) / (AFTER_HIT[kind] * this.heavy * this.late);
       this.strikes = was < 0.5 && this.at >= 0.5;
       if (this.at >= 1) this.begin('ride');
     } else if (this.act === 'hit') this.pass(this.reel ? this.reel.lasts : STAGGERS[kind], 'ride');

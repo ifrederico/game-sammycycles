@@ -1,21 +1,25 @@
-import { known } from './OceanBeach.ts';
 import type { Pack } from './Pack.ts';
 import { drawFolk } from './haight/Folk.ts';
+import { CORNERS } from './haight/Corners.ts';
 import { LADIES } from './haight/Ladies.ts';
+import { NEIGHBORS } from './haight/Neighbors.ts';
 import { MURALS } from './haight/Murals.ts';
 import { FRONTS, SHOPS } from './haight/Shops.ts';
 import { MIDS, drawSights } from './haight/Sights.ts';
+import { drawTrees } from './haight/Trees.ts';
 import { VIEWPOINTS, card } from './haight/Views.ts';
+
+const HOUSES = { ...LADIES, ...NEIGHBORS, ...CORNERS };
 
 /** Haight-Ashbury: painted ladies shoulder to shoulder, and a shop full of colours under every other one. */
 export const HAIGHT: Pack = {
-  houses: known(LADIES),
+  houses: HOUSES,
   fronts: FRONTS,
   shops: SHOPS,
   lots: { ...MURALS, ...VIEWPOINTS },
   mids: MIDS,
   theme: {
-    houses: Object.keys(LADIES), whole: 0.66,
+    houses: Object.keys(HOUSES), turns: true,
     styles: Object.keys(FRONTS), shops: Object.keys(SHOPS),
     // Every opening has its place: there is one of each mural, and none of them is ever in the picture with another. The seven sisters need a whole block to themselves.
     lots: [], open: 0, gaps: 0.04,
@@ -27,5 +31,6 @@ export const HAIGHT: Pack = {
   draw: (atlas) => {
     drawFolk(atlas);
     drawSights(atlas);
+    drawTrees(atlas);
   },
 };

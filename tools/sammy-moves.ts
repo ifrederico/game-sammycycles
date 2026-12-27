@@ -1,6 +1,6 @@
 /**
  * Everything Sammy does in the ride-out as a series of pictures, 0.05 s apart, without a browser:
- *   node tools/sammy-moves.ts [back|side|over|hit|swing|jab|wheel|hop|ride|boost|lean|look|all] [scale] [side] [helmet]
+ *   node tools/sammy-moves.ts [back|side|over|hit|swing|jab|wheel|hop|ride|boost|lean|look|win|all] [scale] [side] [helmet]
  * The pictures land in tools/out.
  */
 import { Bitmap } from '../src/art/Bitmap.ts';
@@ -46,6 +46,7 @@ const MOVES: Record<string, readonly [from: number, to: number, Move]> = {
   long: [-0.05, 2, (t) => ({ lean: t < 0 || t > 1.5 ? 0 : side * 0.8 })],
   lean: [-0.05, 1.3, (t) => ({ lean: t < 0 ? 0 : t < 0.55 ? side : t < 1 ? -side : 0 })],
   look: [7.25, 7.95, () => ({})],
+  win: [0, 7.4, (t) => (t < 0 ? {} : { home: 1, wheel: t < 2.1 ? Math.min(0.7, Math.max(0, t - 0.25) * 2.3) : Math.max(0, 0.7 - (t - 2.1) * 4.6), v: t < 5 ? 13 : Math.max(0, 13 - (t - 5) * 10) })],
   hop: [-0.05, 1.3, (t) => ({ y: t < 0 || t > 1 ? 0 : 4 * t * (1 - t) * 1.2 })],
 };
 

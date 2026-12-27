@@ -347,6 +347,60 @@ describe('the picture on a long flight', () => {
     // From the moment on in which he takes off, or with a whole second to choose.
     expect(Math.max(...early)).toBeLessThan(0.1);
   });
+
+  it('is one picture for a whole row of hills on a phone held upright: it never breathes with them, and never starts up or down in one jolt', () => {
+    let [minutes, breaths, tenths, hasty, jolts] = [0, 0, 0, 0, 0];
+    for (const [, stage] of PLACES) {
+      const s = new Session();
+      s.start({ mode: 'endless', seed: 7 + 131 * stage, stage, stay: true, intro: false, auto: false, best: 0 });
+      const cam = Object.assign(new CameraRig(), { viewW: 252, viewH: 545, tall: 1, shakeScale: 0 });
+      const at: CameraSubject = subject(0);
+      const [thumb, eye] = [good(), new Autopilot()];
+      const { bike, track } = s;
+      const size: number[] = [];
+      // How high the camera is, and the speed of that on the glass of a phone, in its pixels a second.
+      let [high, climbs] = [0, 0];
+      for (let i = 0; i < 45 / PHYSICS_DT; i++) {
+        s.input.dive = thumb(s);
+        s.step();
+        const { hit, x } = bike.mode === 'air' ? eye.forecast(bike, track, bike.diving ? 0 : Infinity) : { hit: true, x: bike.cx };
+        const ground = s.surfaceY(bike.cx, bike.cy);
+        Object.assign(at, { x: bike.cx, y: bike.cy, vy: bike.vy, speed: s.speed, ground, low: Math.min(ground, World.lowest(track, bike.cx, s.speed)), ahead: World.ahead(track, bike.cx, s.speed), diving: bike.diving, reach: hit ? x - bike.cx : at.reach });
+        heed(at, track.warned(bike.cx));
+        if (!i) cam.snap(at);
+        cam.update(at, PHYSICS_DT);
+        const speed = (((cam.py - high) / PHYSICS_DT) * 390) / 252 / cam.zoom;
+        if (i * PHYSICS_DT > 5 && bike.mode !== 'crash' && Math.abs(speed - climbs) > 60) jolts++;
+        [high, climbs] = [cam.py, speed];
+        // The first seconds belong to the start, and a hole is given the room that it needs.
+        if (i * PHYSICS_DT > 5 && !at.hole) size.push(cam.zoom);
+      }
+      minutes += (size.length * PHYSICS_DT) / 60;
+      const turns = (by: (from: number, to: number) => number, least: number): number[] => {
+        const found: number[] = [];
+        let [way, top] = [0, 0];
+        size.forEach((z, i) => {
+          const d = by(size[top]!, z);
+          if (way && d * way > 0) top = i;
+          else if (Math.abs(d) > least) {
+            if (way) found.push(top * PHYSICS_DT);
+            [way, top] = [Math.sign(d), i];
+          }
+        });
+        return found;
+      };
+      breaths += turns((a, b) => b - a, 0.3).length / 2;
+      tenths += turns((a, b) => b / a - 1, 0.1).length;
+      hasty += turns((a, b) => b - a, 0.1).filter((t, i, all) => i && t - all[i - 1]! < 1.5).length;
+    }
+    expect(minutes).toBeGreaterThan(4);
+    // Every hill would be thirty a minute.
+    expect(breaths / minutes).toBeLessThan(2);
+    expect(tenths / minutes).toBeLessThan(3);
+    expect(hasty / minutes).toBeLessThan(0.5);
+    // What begins or ends below him in one step, a car or a cable, must not pull the picture along.
+    expect(jolts / minutes).toBeLessThan(1);
+  });
 });
 
 describe('the picture at a hole', () => {
@@ -444,10 +498,10 @@ describe('the picture at a dangerous speed', () => {
     return { least, size, left, shook };
   };
 
-  it('comes closer while he presses down a slope, so that what he gains goes into the street, and leaves him road enough', () => {
+  it('comes closer in a wide picture while he presses down a slope, so that what he gains goes into the street, and leaves him road enough', () => {
     /** Two seconds from 105 to 140 km/h down an even slope: how much faster the street goes by afterwards, as a share of the picture, and the least seconds of road. */
     const down = (diving: boolean): { more: number; least: number; gain: number } => {
-      const cam = Object.assign(new CameraRig(), { viewW: 264, viewH: 474, tall: 1, shakeScale: 0 });
+      const cam = Object.assign(new CameraRig(), { viewW: 480, viewH: 270, tall: 0, shakeScale: 0 });
       const at: CameraSubject = { x: 0, y: 1.2, vy: 0, speed: 29, ground: 0, ahead: 0, low: 0, average: 0, boosting: false, reach: 0, diving: false, wide: 0, hole: 0, edge: 0, rush: 0 };
       cam.snap(at);
       const go = (): void => {
@@ -463,7 +517,7 @@ describe('the picture at a dangerous speed', () => {
         at.speed += 10 / 90;
         Object.assign(at, { vy: -0.3 * at.speed, diving });
         go();
-        least = Math.min(least, (cam.px / 12 + (264 * cam.zoom * (1 - cam.anchorX)) / 12 - at.x) / at.speed);
+        least = Math.min(least, (cam.px / 12 + (480 * cam.zoom * (1 - cam.anchorX)) / 12 - at.x) / at.speed);
         gain = Math.max(gain, cam.gain);
       }
       return { more: at.speed / cam.zoom / before, least, gain };

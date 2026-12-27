@@ -245,16 +245,16 @@ const kites = (b: Bitmap, r: Ramp): void => {
 
 type Trade = (b: Bitmap, r: Ramp, second: boolean) => void;
 
-const shop = (coats: readonly [number, number], draw: Trade): House => ({ w: W, h: H, eaves: EAVES, walls: coats, draw: (b, coat) => draw(b, stucco(coats[coat]!), coat === 1) });
+const shop = (coats: readonly [number, number], shops: readonly [string, string], draw: Trade): House => ({ w: W, h: H, eaves: EAVES, walls: coats, shops, draw: (b, coat) => draw(b, stucco(coats[coat]!), coat === 1) });
 
 /**
  * Each shop comes in two coats, and in the second one somebody else sells something else, so that two of a kind hardly ever meet.
  * The colours are close to those of the homes, but not the same: the street gives no house the colour of its neighbour, and that must not decide who opens here.
  */
 export const SHOPS: Readonly<Record<string, House>> = {
-  'ob-surf': shop([0x74bfae, 0xf4ead4], (b, r, second) => (second ? hats : surf)(b, r)),
-  'ob-cafe': shop([0xf4d478, 0x86b8de], (b, r, second) => (second ? donuts : cafe)(b, r)),
-  'ob-noodles': shop([0xf2a877, 0xf2e8d6], noodles),
-  'ob-chowder': shop([0x7aaed6, 0xea8a7c], chowder),
-  'ob-kites': shop([0xf6eedc, 0xb8a2d0], (b, r, second) => (second ? candy : kites)(b, r)),
+  'ob-surf': shop([0x74bfae, 0xf4ead4], ['SURFBOARDS', 'SUN HATS'], (b, r, second) => (second ? hats : surf)(b, r)),
+  'ob-cafe': shop([0xf4d478, 0x86b8de], ['TOAST', 'DONUTS'], (b, r, second) => (second ? donuts : cafe)(b, r)),
+  'ob-noodles': shop([0xf2a877, 0xf2e8d6], ['NOODLES', 'SUSHI'], noodles),
+  'ob-chowder': shop([0x7aaed6, 0xea8a7c], ['CHOWDER', 'LEMONADE'], chowder),
+  'ob-kites': shop([0xf6eedc, 0xb8a2d0], ['KITES', 'CANDY'], (b, r, second) => (second ? candy : kites)(b, r)),
 };

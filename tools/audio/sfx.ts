@@ -27,7 +27,7 @@ const one = (gain: number): SfxDef => ({ count: 1, gain });
 const many = (count: number, gain: number): SfxDef => ({ count, gain });
 
 /** Effects made of notes. They are in key with every song only as long as nobody bends their pitch. */
-const TUNED = /^(combo-|chime|blip|guitar|horn|foghorn|cable-bell|coffee|pizza|bell|postcard|boost$|trick|loop$|recover|helmet|game-over|new-best|stage|go$|menu-|unlock|subway-door|wheelie)/;
+const TUNED = /^(combo-|chime|blip|guitar|warm|saved|looped|horn|foghorn|cable-bell|coffee|pizza|bell|postcard|boost$|trick|loop$|recover|helmet|game-over|new-best|stage|go$|menu-|unlock|subway-door|wheelie)/;
 export const tuned = (name: string): boolean => TUNED.test(name) || RO_TUNED.test(name);
 
 /** Names, variation counts and in-game balance: frequent sounds quiet, rare rewards louder. */
@@ -45,6 +45,7 @@ export const SFX_DEFS: Record<string, SfxDef> = {
   pedal: many(6, 0.23),
   breath: many(6, 0.26),
   dive: many(4, 0.39),
+  bite: many(4, 0.4),
   hop: many(4, 0.44),
   launch: many(4, 0.33),
   'land-soft': many(4, 0.8),
@@ -60,11 +61,13 @@ export const SFX_DEFS: Record<string, SfxDef> = {
   postcard: one(0.4),
   boost: many(4, 0.48),
   'boost-loop': { count: 1, gain: 0.29, loop: 1.28 },
-  trick: one(0.4),
-  'trick-double': one(0.48),
+  trick: many(3, 0.4),
+  'trick-double': one(0.45),
   wheelie: one(0.46),
+  saved: one(0.4),
+  looped: one(0.4),
   'wheel-up': many(4, 0.43),
-  'wheel-tick': one(0.6),
+  'wheel-tick': many(4, 0.6),
   'wheel-down': many(4, 0.92),
   honk: many(3, 0.27),
   boing: one(0.61),
@@ -75,7 +78,7 @@ export const SFX_DEFS: Record<string, SfxDef> = {
   recover: one(0.31),
   helmet: one(0.64),
   'game-over': { count: 1, gain: 0.69, q: 4 },
-  'new-best': { count: 1, gain: 0.81, q: 4 },
+  'new-best': { count: 1, gain: 0.94, q: 4 },
   stage: { count: 1, gain: 0.42, q: 4 },
   go: one(0.51),
   'menu-move': one(0.24),
@@ -91,6 +94,7 @@ export const SFX_DEFS: Record<string, SfxDef> = {
   loop: one(0.47),
   bark: many(3, 0.45),
   bucket: many(3, 0.5),
+  snare: many(3, 0.62),
   // On the streets of New York.
   toss: many(3, 0.48),
   clatter: many(4, 0.7),
@@ -113,6 +117,7 @@ export const NOTE_DEFS: Record<string, { midi: number[]; gain: number }> = {
   foghorn: { midi: [41], gain: 0.6 },
   'cable-bell': { midi: [81, 81], gain: 0.42 },
   boom: { midi: [36, 40, 43], gain: 0.6 },
+  warm: { midi: [44, 48, 52], gain: 0.45 },
 };
 Object.assign(NOTE_DEFS, RO_NOTES);
 for (const [k, d] of Object.entries(NOTE_DEFS)) SFX_DEFS[k] = { count: d.midi.length, gain: d.gain };
@@ -121,7 +126,7 @@ Object.assign(SFX_DEFS, RO_DEFS);
 /** The notes one remembers of each tuned effect, by file. The game uses them to move the effect into the chord of the moment. */
 export const NOTES_IN: Record<string, number[]> = {
   coffee: [60, 64, 67, 74, 79, 84], pizza: [76, 79, 84], 'bell-golden': [84, 86, 88, 91, 93], postcard: [72, 79, 84, 88, 91],
-  boost: [72, 79, 86], trick: [72, 76, 79, 84], 'trick-double': [72, 76, 79, 84, 74, 81, 86, 88], loop: [79, 84, 88],
+  boost: [72, 79, 86], trick: [72, 76, 79, 84], saved: [67, 72, 79], looped: [67, 72, 76, 79, 84], 'trick-double': [72, 76, 79, 84, 74, 81, 86, 88], loop: [79, 84, 88],
   recover: [79, 84], helmet: [72, 76, 79, 84, 88], stage: [67, 72, 74, 76, 81], go: [67, 72, 79],
   wheelie: [60, 67, 72, 79, 84], ...RO_NOTES_IN,
   ...Object.fromEntries(['chime', 'blip', 'ro-place'].flatMap((k) => NOTE_DEFS[k]!.midi.map((m, i) => [`${k}-${i + 1}`, [m]]))),
@@ -207,6 +212,8 @@ const MAKE: Record<string, (r: Rng, v: number) => Float32Array> = {
   bucket: (r, v) => v === 0 ? new Shot(0.3, r).add(tom(96, r, 0.09, 0.3), 0, 1).x
     : v === 1 ? new Shot(0.2, r).add(tom(240, r, 0.035, 0.6), 0, 0.8).add(snare(r, { dec: 0.05, lp: 5200 }), 0, 0.6).x
     : new Shot(0.09, r).add(tick(r, 2300, 0.006), 0, 0.8).add(air(r, 0.04, sweep(4200, 3000), exp(0.01)), 0, 0.5).x,
+  // A small drum with its snares on, for the last metres before something. Two hands, and one of them once more, softer.
+  snare: (r, v) => new Shot(0.24, r).add(snare(r, { tone: [205, 196, 212][v]!, dec: [0.055, 0.05, 0.042][v]!, body: 0.45, hp: 1100, lp: [5600, 5200, 4800][v]!, snap: 0.7 }), 0, 1).add(tick(r, [1450, 1330, 1540][v]!, 0.004), 0, 0.3).x,
   // Notes: `v` counts through NOTE_DEFS.
   chime: (r, v) => {
     const m = NOTE_DEFS.chime!.midi[v]!;
@@ -321,6 +328,9 @@ const MAKE: Record<string, (r: Rng, v: number) => Float32Array> = {
   dive: (r, v) => new Shot(0.3, r).add(air(r, [0.2, 0.23, 0.18, 0.21][v]!, sweep([1750, 1550, 1950, 1650][v]!, [420, 470, 390, 520][v]!), (t, u) => Math.min(1, t / 0.012) * (1 - u) ** 1.4, 1.2), 0, 1.25)
     .add(air(r, 0.07, sweep([900, 1050, 820, 960][v]!, 2300), (t, u) => bell(0.8)(t, u) * (0.55 + 0.45 * Math.sin(TAU * 44 * t)), 1), [0.028, 0.04, 0.02, 0.034][v]!, 0.7)
     .add(tone('sine', 0.15, sweep([265, 240, 290, 255][v]!, 115), (_, u) => (1 - u) ** 1.3), 0, 0.3).x,
+  // The button goes down on the road: rubber takes hold of it, and his weight comes after. So often that one feels it more than one hears it.
+  bite: (r, v) => new Shot(0.12, r).add(rub(r, 0.05, sweep([540, 490, 590, 515][v]!, [330, 310, 360, 300][v]!), (_, u) => Math.min(1, u * 5) * (1 - u) ** 1.2, [62, 55, 70, 58][v]!, 0.3), 0, 0.75)
+    .add(tone('tri', 0.09, (t) => [205, 190, 220, 198][v]! * (0.7 + 0.5 * Math.exp(-t / 0.012)), exp(0.022)), 0.004, 0.8).add(thump(r, [120, 112, 128, 116][v]!, 82, 0.024, 0.2, 0.3), 0.004, 0.5).x,
   hop: (r, v) => new Shot(0.24, r).add(tone('tri', 0.12, sweep([262, 294, 277, 311][v]!, [560, 640, 530, 600][v]!, 0.7), (_, u) => (1 - u) ** 0.9), 0, 0.8)
     .add(air(r, 0.11, sweep(900, 2300), exp(0.035)), 0, 0.8).add(thump(r, 170, 110, 0.03, 0.2), 0, 0.5).x,
   // Nothing under the wheels any more. No two hills are the same, and neither is this.
@@ -345,6 +355,12 @@ const MAKE: Record<string, (r: Rng, v: number) => Float32Array> = {
     [[6, 4], [4, 6], [3, 4]][v]!.forEach((k, i) => s.add(tone('tri', 0.36, (t, u) => k * f * spring(t, u), exp(i ? 0.07 : 0.1)), 0, i ? 0.7 : 1));
     s.add(air(r, 0.11, sweep([1500, 1650, 1400][v]!, 420), exp(0.026), 0.8, 'lp'), 0, 1.3);
     return s.add(air(r, 0.42, sweep([420, 470, 390][v]!, [2300, 2500, 2100][v]!, 0.75), (_, u) => Math.min(1, u / 0.3) * (1 - u) ** 1.3, 1.1), 0.045, 0.9).drive(1.5).x;
+  },
+  // One deep note that means well: strings under a felt hammer, and a body that hums along. What a phone can play of it are the octave and the twelfth.
+  warm: (r, v) => {
+    const m = NOTE_DEFS.warm!.midi[v]!;
+    return new Shot(1.05, r).add(epiano(m, 0.5, 0.62, { bright: 0.75, tine: 0.4, decay: 0.7 }), 0, 0.6).add(roundBass(m, 0.42, 0.6, r, { decay: 0.7, tone: 1.1 }), 0, 0.36)
+      .add(epiano(m + 12, 0.45, 0.6, { bright: 0.8, tine: 0.3, decay: 0.7 }), 0, 0.8).add(mallet(m + 19, 0.5, 0.6, 'vibes'), 0.004, 0.55).add(mallet(m + 24, 0.4, 0.5, 'vibes'), 0.006, 0.3).eq([['lp', 2600, 0.6]]).verb(0.1, 0.6, 2400).x;
   },
   // Chain against the frame, mudguard, spokes: what a bicycle says when it comes down.
   rattle: (r, v) => {
@@ -441,9 +457,10 @@ const MAKE: Record<string, (r: Rng, v: number) => Float32Array> = {
       if (p >= 0) { b.l[i] = v * (0.86 + 0.14 * Math.sin(ph * 12)) + w[i]! * 0.55; b.r[i] = b.l[i]!; }
     }
   }),
-  trick: (r) => {
+  // Once round, and one hears the turn: up to the top in one go, over it and back, or there and up again.
+  trick: (r, v) => {
     const s = new Shot(0.62, r);
-    ['c5', 'e5', 'g5', 'c6'].forEach((k, i) => s.add(chip(nn(k), i === 3 ? 0.2 : 0.045, 0.8, { shape: 'pulse25', dec: 0.13, cut: 3200, sus: 0.25 }), i * 0.043, 0.6).add(mallet(nn(k), 0.25, 0.6, 'celesta'), i * 0.043, 0.3));
+    [['c5', 'e5', 'g5', 'c6'], ['g5', 'e5', 'c5', 'c6'], ['e5', 'c5', 'g5', 'c6']][v]!.forEach((k, i) => s.add(chip(nn(k), i === 3 ? 0.2 : 0.045, 0.8, { shape: 'pulse25', dec: 0.13, cut: 3200, sus: 0.25 }), i * 0.043, 0.6).add(mallet(nn(k), 0.25, 0.6, 'celesta'), i * 0.043, 0.3));
     return s.add(air(r, 0.28, sweep(700, 3400), bell(1.2), 1.4), 0, 0.3).verb(0.18, 0.7).x;
   },
   'trick-double': (r) => {
@@ -459,6 +476,22 @@ const MAKE: Record<string, (r: Rng, v: number) => Float32Array> = {
     chime(s, 'c6', 0.104, 0.52, 0.12, 0.42);
     return s.verb(0.1, 0.4).x;
   },
+  // That was close: he lets go of his breath, and two strings say that it went well.
+  saved: (r) => {
+    const s = new Shot(0.7, r);
+    s.add(air(r, 0.26, sweep(1500, 620), (t, u) => Math.min(1, t / 0.03) * (1 - u) ** 1.3, 1.6), 0, 0.75).add(air(r, 0.22, sweep(2900, 2000), (t, u) => Math.min(1, t / 0.03) * (1 - u) ** 1.6, 1.2), 0, 0.3);
+    for (const [k, t, g] of [['g4', 0.03, 0.55], ['c5', 0.13, 0.75], ['g5', 0.135, 0.4]] as const) s.add(pluck(nn(k), 0.34, 0.85, r, { bright: 0.75, t60: 1.1 }), t, g);
+    return s.verb(0.12, 0.5).x;
+  },
+  // Out of the loop: a round figure that ends where it began, one floor higher.
+  looped: (r) => {
+    const s = new Shot(0.95, r);
+    ['c5', 'e5', 'g5', 'e5', 'c5', 'g4', 'c5', 'c6'].forEach((k, i) => {
+      const end = i === 7, t = 0.052 * i;
+      s.add(mallet(nn(k), end ? 0.5 : 0.16, 0.6 + 0.04 * i, 'vibes'), t, 0.55).add(epiano(nn(k), end ? 0.3 : 0.07, 0.7, { bright: 0.9 }), t, 0.3);
+    });
+    return s.verb(0.16, 0.7).x;
+  },
   // A breath of air going up, and the free wheel begins to tick.
   'wheel-up': (r, v) => {
     const s = new Shot(0.3, r);
@@ -467,7 +500,7 @@ const MAKE: Record<string, (r: Rng, v: number) => Float32Array> = {
     return s.x;
   },
   // A card in the spokes. It is played higher and higher, so it has a colour but no note.
-  'wheel-tick': (r) => new Shot(0.07, r).add(struck(0.055, [[780, 0.4, 0.009], [1560, 0.6, 0.0085], [2390, 0.42, 0.006]], r, 0.22), 0, 0.9).add(air(r, 0.014, sweep(2900, 1700), exp(0.003)), 0, 0.4).x,
+  'wheel-tick': (r, v) => new Shot(0.07, r).add(struck(0.055, [[780, [0.4, 0.5, 0.32, 0.44][v]!, 0.009], [1560 * [1, 0.985, 1.015, 1.005][v]!, [0.6, 0.48, 0.66, 0.54][v]!, 0.0085], [2390 * [1, 1.03, 0.97, 1.05][v]!, [0.42, 0.3, 0.36, 0.5][v]!, 0.006]], r, 0.22), 0, 0.9).add(air(r, 0.014, sweep(2900, 1700), exp(0.003)), 0, 0.4).x,
   // Rubber on the road, and once more, smaller.
   'wheel-down': (r, v) => {
     const s = new Shot(0.2, r);

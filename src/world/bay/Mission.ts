@@ -3,7 +3,7 @@ import { CLIMB, FLAGS, PITCH } from '../../art/bay/mission/Paper.ts';
 import { clamp, smoothstep } from '../../utils/Math.ts';
 import { behindGate } from '../Buildings.ts';
 import { CHINATOWN } from '../Stages.ts';
-import { drawVehicle } from '../Vehicle.ts';
+import { drawVehicle, stance } from '../Vehicle.ts';
 import { GREEN, PEOPLE, type Place } from './Place.ts';
 import { LAP, PPM, type View } from './View.ts';
 
@@ -195,7 +195,7 @@ export const MISSION: Place = {
     name: 'SUNSET',
     sky: [0x47508d, 0x85598f, 0xcf6379, 0xf28a5e, 0xffc873],
     light: [1.02, 0.82, 0.76], lift: [0.05, 0.012, 0.045], haze: 0xda8486, fog: [0.44, 0.4, 0.26, 0.05],
-    sun: [0.6, 0.84, 24, 0.95], sunColor: 0xffdf94, halo: 0xff9f62, moon: [0.2, 0.2, 8, 0], stars: 0.1,
+    sun: [0.48, 0.84, 24, 0.95], sunColor: 0xffdf94, halo: 0xff9f62, moon: [0.2, 0.2, 8, 0], stars: 0.1,
     windows: 0.4, neon: 0.8, lamps: 0.55, water: 0x4a4472, glint: 0xffc27a, sparkle: 1,
     cloud: [1.02, 0.66, 0.64], clouds: 0.8, hero: [1.05, 0.93, 0.88], rim: [0.14, 0.05, 0.02], night: 0.35, ground: [56, 18, 8],
   },
@@ -243,13 +243,13 @@ export const MISSION: Place = {
       v.sights([['mi-hydrant', 96], ['mi-hydrant', 340], ['mi-hydrant', 610]], 40, (name, x) => v.stand(name, x, 18));
     },
     // Low and slow behind the pavement, dancing on its springs.
-    road: (v) => v.sights([['ride-lowrider', 130], ['ride-lowrider', 385], ['ride-lowrider', 690]], 700, (name, x0, metres) => {
-      const x = x0 + (v.into - metres) * PPM * 0.4;
+    road: (v) => v.sights([['ride-lowrider', 130], ['ride-lowrider', 385], ['ride-lowrider', 690]], 1500, (name, want) => {
+      const x = v.drive(want, 90, 32, 20, 2.4);
       const px = v.X(x);
-      const there = v.firm(x);
-      if (px < -60 || px > v.width + 60 || !there) return;
+      if (!(px > -60 && px < v.width + 60)) return;
       const hop = v.calm ? 0 : Math.max(0, Math.sin(v.time * 5)) * 0.13;
-      drawVehicle(v.r, v.atlas, name, px, v.road(x, 21) - Math.round(hop * 26), v.fog + 0.1, 0, Math.atan(v.slope(x)) + hop, Math.floor(v.time * 9) % 2, there);
+      const { y, slope } = stance((q) => v.road(q, 21), x, 20);
+      drawVehicle(v.r, v.atlas, name, px, y - Math.round(hop * 26), v.fog + 0.1, 0, slope + hop, Math.floor(x / 9) & 1);
     }),
   },
 };

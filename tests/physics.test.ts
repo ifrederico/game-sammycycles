@@ -267,7 +267,7 @@ describe('landing', () => {
     bike.spawn(world, 40, 10);
     bike.mode = 'air';
     bike.airborneAnnounced = true;
-    bike.airTime = 0.6;
+    bike.airTime = PHYSICS.hopSeconds;
     bike.room = room;
     bike.vx = vx;
     bike.vy = vy;
@@ -320,7 +320,7 @@ describe('landing', () => {
       // What went into the road can be seen on him. A light one his legs take.
       expect(bike.shaken > 0, where).toBe(landing!.impact > PHYSICS.shakeImpact);
       expect(bike.wobbleTime > 0, where).toBe(landing!.quality === 'poor');
-      expect(landing!.quality === 'poor', where).toBe(bike.hardness(landing!.impact) > 0.25);
+      expect(landing!.quality === 'poor', where).toBe(bike.hardness(landing!.impact, landing!.airtime) > 0.25);
     }
   });
 
@@ -390,14 +390,14 @@ describe('landing', () => {
       };
     };
 
-    it('adds up what is not good: a hard one and he sees stars, a second one, and the third throws him', () => {
+    it('adds up what is not good: after a second hard one he sees stars, and the next one throws him', () => {
       const { bike, seen, bad } = rider();
       const roll = (seconds: number): void => {
         for (let t = 0; t < seconds; t += PHYSICS_DT) bike.step(NONE, flatWorld());
       };
-      for (const shaken of [0.4, 0.8]) {
+      for (const [shaken, stars] of [[0.4, false], [0.8, true]] as const) {
         bad();
-        expect([seen.quality, seen.cause, bike.dizzy], `shaken ${shaken}`).toEqual(['poor', '', true]);
+        expect([seen.quality, seen.cause, bike.dizzy], `shaken ${shaken}`).toEqual(['poor', '', stars]);
         expect(Math.abs(bike.shaken - shaken)).toBeLessThan(0.1);
         expect(bike.wobbleTime).toBeGreaterThan(0.7);
         roll(0.7);
@@ -446,6 +446,25 @@ describe('landing', () => {
       const before = shaken.bike.shaken;
       for (let n = 0; n < 10; n++) shaken.bad(PHYSICS.softImpact - 1);
       expect([shaken.seen.cause, shaken.bike.shaken <= before]).toEqual(['', true]);
+    });
+
+    it('throws nobody who does not see stars, however hard it was, and nobody at all with a small one', () => {
+      const { bike, seen, bad } = rider();
+      // Just before the stars, and then the hardest that can be borne at once.
+      bike.shaken = 0.69;
+      bad(22);
+      expect([seen.quality, seen.cause, bike.dizzy]).toEqual(['poor', '', true]);
+      for (let t = 0; t < 1; t += PHYSICS_DT) bike.step(NONE, flatWorld());
+      // Small ones add up, and are never the one.
+      for (let n = 0; n < 20; n++) {
+        const before = bike.shaken;
+        bad(11.5);
+        expect([seen.quality, seen.cause]).not.toContain('poor');
+        expect(bike.shaken).toBeGreaterThanOrEqual(before);
+      }
+      expect([seen.cause, bike.shaken]).toEqual(['', 1]);
+      bad(15);
+      expect(seen.cause).toBe('wobble');
     });
 
     it('gives him the time to see the stars: two within half a second are one mistake', () => {

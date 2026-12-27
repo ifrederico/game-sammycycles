@@ -39,7 +39,7 @@ const height = (p: SammyPose): number => p.hipY + Math.cos(p.lean) * (9.4 + p.st
 describe('Too fast for a bicycle', () => {
   it('he lies low, the lower the faster, uphill as well', () => {
     for (const slope of [-0.4, 0, 0.4]) {
-      const at = [80, 130, 160, 190].map((kmh) => {
+      const at = [80, 145, 175, 205].map((kmh) => {
         let h = 0;
         road(slope, 3, () => kmh / 3.6, (p) => void (h = height(p)));
         return h;
@@ -51,11 +51,11 @@ describe('Too fast for a bicycle', () => {
   });
 
   it('is not there on an ordinary ride, but everybody gets to see it', () => {
-    // Half of the time a casual player rides slower than 110 km/h, and a tenth of it faster than 135.
-    expect(danger(105 / 3.6)).toBe(0);
-    expect(danger(137 / 3.6)).toBeGreaterThan(0.3);
-    expect(danger(137 / 3.6)).toBeLessThan(0.6);
-    expect(danger(155 / 3.6)).toBeGreaterThan(0.6);
+    // Half of the time a casual player rides slower than 125 km/h, and a tenth of it faster than 160. What is there all the time says nothing.
+    expect(danger(130 / 3.6)).toBe(0);
+    expect(danger(160 / 3.6)).toBeGreaterThan(0.3);
+    expect(danger(160 / 3.6)).toBeLessThan(0.6);
+    expect(danger(180 / 3.6)).toBeGreaterThan(0.6);
   });
 
   it('nobody pedals at 160', () => {

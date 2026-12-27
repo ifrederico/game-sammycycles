@@ -1,62 +1,9 @@
-import { DOOR, ROOM, awning, bust, frontDoor, glow, label, lamp, ledge, pane, pendant, sash } from '../../BlockArt.ts';
-import { Bitmap, MAT, mix } from '../../Bitmap.ts';
+import { DOOR, ROOM, awning, bust, frontDoor, glow, label, pane, pendant } from '../../BlockArt.ts';
+import { type Bitmap, MAT, mix } from '../../Bitmap.ts';
 import { BIG } from '../../Font.ts';
 import { C, type Ramp } from '../../Palette.ts';
-import type { Draw, Front, House } from '../Pack.ts';
-import { CRAB, CRUST, DRIFT, GLOOM, NAVY, ORANGE, SAND, SEA, WHITE, battens, pot, smallCrab } from './Tools.ts';
-
-/** A long shed of standing boards under a tin roof. Behind it lie the piers. */
-const shed = (r: Ramp, t: Ramp): Front => ({
-  wall: r,
-  bays: [
-    (b) => {
-      battens(b, 0, 0, 24, 36, r);
-      sash(b, 4, 9, 16, 16, 1, t[1], 2, 2);
-      ledge(b, 3, 25, 18, 2, t, r[1]);
-    },
-    (b) => {
-      battens(b, 0, 0, 24, 36, r);
-      // Loft door with its hoist.
-      b.rect(5, 6, 14, 24, t[1]).frame(5, 6, 14, 24, t[3]).line(6, 28, 17, 8, t[3]).line(6, 8, 17, 28, t[3]).rect(10, 1, 3, 4, DRIFT[1]).vline(11, 5, 4, C.cream);
-    },
-  ],
-  mix: [0, 0, 1],
-  top: { h: 13, draw: (b) => {
-    // Corrugated iron, a gutter, and gull droppings nobody mentions.
-    for (let x = 0; x < 24; x++) b.vline(x, 0, 10, [0xa9b1bd, 0x8b95a8, 0x707c95, 0x8b95a8][x % 4]!);
-    b.hline(0, 0, 24, 0xd5d6d4).rect(0, 9, 24, 2, t[1]).hline(0, 9, 24, t[4]).hline(0, 11, 24, r[1]).hline(0, 12, 24, r[1]);
-    b.rect(9, 3, 3, 4, 0xa8705a);
-  } },
-  bases: [
-    [24, (b) => {
-      battens(b, 0, 0, 24, 48, r);
-      frontDoor(b, 5, 48, t === WHITE ? DOOR.mustard : DOOR.blue, 0, 'glass', 14, 29);
-      lamp(b, 11, 12);
-      b.rect(0, 45, 5, 3, r[0]).rect(19, 45, 5, 3, r[0]);
-    }],
-    [48, (b) => {
-      battens(b, 0, 0, 48, 48, r);
-      // One leaf of the sliding door is open: ice, boxes, a lamp.
-      b.rect(2, 7, 44, 3, DRIFT[1]).hline(2, 7, 44, DRIFT[4]);
-      b.rect(4, 11, 20, 37, GLOOM[0]).rect(4, 40, 20, 8, GLOOM[1]);
-      pendant(b, 13, 11, 16);
-      for (const [x, y] of [[6, 41], [14, 41], [9, 34]] as const) b.rect(x, y, 8, 6, 0xb9d4dc).hline(x, y, 8, C.paper).hline(x, y + 5, 8, 0x7f9fb6);
-      battens(b, 25, 10, 20, 38, t, 5);
-      b.frame(25, 10, 20, 38, t[1]).line(26, 46, 43, 12, t[1]).line(26, 45, 43, 11, t[4]).rect(27, 28, 2, 5, NAVY[1]);
-    }],
-    [24, (b) => {
-      battens(b, 0, 0, 24, 48, r);
-      sash(b, 4, 12, 16, 15, 2, t[1], 2, 2);
-      ledge(b, 3, 27, 18, 2, t, r[1]);
-      pot(b, 2, 41, ORANGE[2]);
-      pot(b, 9, 34);
-      b.rect(0, 47, 24, 1, r[0]);
-    }],
-  ],
-  floors: [0, 1],
-});
-
-export const SHEDS: Readonly<Record<string, Front>> = { 'fw-shed': shed(DRIFT, WHITE), 'fw-barn': shed(SEA, WHITE) };
+import type { Draw } from '../Pack.ts';
+import { CRAB, CRUST, DRIFT, GLOOM, NAVY, ORANGE, SEA, WHITE, battens, smallCrab } from './Tools.ts';
 
 const shopfront = (b: Bitmap, r: Ramp, text: string, face: Ramp): void => {
   battens(b, 0, 0, b.w, 48, r, 5);
@@ -79,6 +26,7 @@ const jumper = (b: Bitmap, x: number, y: number, c: number, mark: 'crab' | 'boat
   else b.hline(x, y + 5, 15, C.paper).hline(x, y + 7, 15, C.paper);
 };
 
+/** The shops below the roofs one can ride on. */
 export const SHOPS: Readonly<Record<string, readonly [w: number, draw: Draw]>> = {
   'fw-shop-bikes': [72, (b) => {
     shopfront(b, NAVY, 'BIKE RENTAL', CRAB);
@@ -171,44 +119,37 @@ export const SHOPS: Readonly<Record<string, readonly [w: number, draw: Draw]>> =
     bust(b, 42, 40, 12, { shirt: 0x3f5889, hair: 0xd8d0c8, style: 'cap', hat: 0xfff6e4 });
     b.rect(32, 40, 21, 3, DRIFT[3]).hline(32, 40, 21, DRIFT[4]);
   }],
-};
-
-/** Row of the eaves of the low shops by the water, and the four of them, one for each coat. */
-const LOW = 66;
-const ROW = [['fw-shop-pots', SEA], ['fw-shop-loaves', [0x6a4038, 0x9a6248, 0xc98a5c, 0xdba274, 0xf4cf9c]], ['fw-shop-tackle', DRIFT], ['fw-shop-tours', WHITE]] as const;
-
-/** One storey and a tin roof. The boats lie right behind it: their masts stand higher than the house. */
-export const QUAY: House = {
-  w: 72, h: LOW + 62, eaves: LOW, walls: ROW.map(([, r]) => r[2]), shops: ROW.map(([name]) => name),
-  draw: (b, coat) => {
-    const [name, r] = ROW[coat]!;
-    const eaves = b.h - LOW;
-    // Masts with their stays, the booms rolled up, and a pennant that shows the wind.
-    for (const [x, top, c] of [[14 + coat * 4, 10, 0xdd573e], [48 + ((coat * 7) % 12), 0, 0xf0b83e]] as const) {
-      b.line(x, top + 6, x - 13, eaves + 4, 0x8c86a0).line(x, top + 6, x + 15, eaves + 4, 0x8c86a0);
-      b.rect(x, top, 2, eaves + 4 - top, SAND[1]).vline(x, top, eaves + 4 - top, SAND[4]).rect(x - 5, top + 17, 12, 1, SAND[1]);
-      b.rect(x + 2, eaves - 14, 15, 4, C.cream).hline(x + 2, eaves - 11, 15, SAND[1]).rect(x + 6, eaves - 14, 1, 4, NAVY[2]).rect(x + 12, eaves - 14, 1, 4, NAVY[2]);
-      b.poly([[x + 2, top], [x + 10, top + 2.5], [x + 2, top + 5]], c);
+  'fw-shop-oysters': [72, (b) => {
+    shopfront(b, CRAB, 'OYSTERS', NAVY);
+    awning(b, 1, 14, 50, 7, NAVY, WHITE, 5);
+    b.rect(3, 21, 46, 24, GLOOM[1]).rect(3, 21, 46, 2, GLOOM[0]);
+    pendant(b, 26, 21, 23);
+    bust(b, 13, 37, 14, { shirt: 0x5f9c86, hair: 0xb8b0b4, beard: true, apron: 0xf3ead8 });
+    // A bank of ice with shells in two rows, half a lemon after every third one.
+    b.rect(3, 36, 46, 9, 0xb9d4dc).hline(3, 36, 46, C.paper).hline(3, 44, 46, 0x7f9fb6);
+    for (let i = 0; i < 12; i++) {
+      const x = 5 + (i % 6) * 7 + (i > 5 ? 3 : 0);
+      const y = i > 5 ? 40 : 37;
+      if (i % 4 === 3) b.rect(x, y, 4, 3, 0xf6d86a).hline(x + 1, y + 1, 2, C.paper);
+      else b.oval(x + 2, y + 1.5, 2.5, 1.7, 0x7a7f92).rect(x + 1, y + 1, 2, 1, C.paper);
     }
-    for (let x = 0; x < b.w; x++) b.vline(x, eaves, 14, [0xa9b1bd, 0x8b95a8, 0x707c95, 0x8b95a8][x % 4]!);
-    b.hline(0, eaves, b.w, 0xd5d6d4).rect(0, eaves + 13, b.w, 3, r[1]).hline(0, eaves + 13, b.w, r[4]).rect(0, eaves + 16, b.w, 2, r[0]);
-    if (coat === 0) {
-      // The flue of the kettles.
-      b.rect(10, eaves - 9, 6, 11, 0x707c95).vline(10, eaves - 9, 11, 0xc6cbd0).rect(8, eaves - 11, 10, 3, 0x5c6780);
-      for (const [x, y, s] of [[12, 14, 3], [15, 19, 4], [20, 25, 5], [27, 30, 4]] as const) b.oval(x, eaves - y, s, s * 0.8, mix(0xf4e6e0, 0xc9a8b8, (y - 14) / 30));
-    } else if (coat === 1) {
-      b.oval(36, eaves - 1, 15, 11, CRUST[1]).oval(35, eaves - 2, 13.5, 9.5, CRUST[2]).oval(31, eaves - 6, 6, 3, CRUST[3]);
-      for (const x of [28, 35, 42]) b.line(x - 2, eaves + 3, x + 2, eaves - 7, CRUST[4]).line(x - 1, eaves + 3, x + 3, eaves - 7, CRUST[4]);
-      b.rect(19, eaves + 4, 34, 4, DRIFT[2]).hline(19, eaves + 4, 34, DRIFT[4]).hline(19, eaves + 7, 34, DRIFT[0]);
-      for (let y = 8; y < 13; y++) for (let x = 19; x < 53; x++) b.px(x, eaves + y, [0xa9b1bd, 0x8b95a8, 0x707c95, 0x8b95a8][x % 4]!);
-    } else if (coat === 2) for (const [x, c] of [[8, 0xdd573e], [17, 0xf0e4cc], [26, 0xee8a3e]] as const) b.oval(x, eaves + 14, 4, 5, c).hline(x - 4, eaves + 14, 8, mix(c, C.navy, 0.3)).px(x - 2, eaves + 11, mix(c, C.paper, 0.7));
-    else {
-      // A ring from a boat, big enough to be read from the hill.
-      b.ring(20, eaves + 1, 10, 4, 0xdd573e);
-      for (const [x, y] of [[18, -9], [18, 7], [10, -1], [26, -1]] as const) b.rect(x, eaves + y, 4, 4, WHITE[4]);
+    b.rect(36, 27, 3, 9, 0x558a6a).rect(37, 24, 1, 3, 0x7fb08a).rect(36, 30, 3, 3, C.cream).rect(42, 30, 3, 6, DRIFT[3]).hline(42, 30, 3, DRIFT[4]);
+    frontDoor(b, 54, 48, DOOR.mustard, 5, 'glass', 14, 30);
+  }],
+  /** Whatever a ship had of brass, polished. */
+  'fw-shop-brass': [72, (b) => {
+    shopfront(b, NAVY, 'SHIP BELLS', [0x7a5030, 0xa8743c, 0xd6a24c, 0xf0c868, 0xfbe6a0]);
+    frontDoor(b, 4, 48, DOOR.wine, 4, 'glass', 14, 30);
+    pane(b, 22, 16, 46, 26, 6, WHITE, ROOM);
+    glow(b, 22, 16, 46, 1, 0xffdf9e);
+    for (const [x, k] of [[26, 0], [37, 1], [50, 2]] as const) {
+      const w = 7 + k * 2;
+      b.vline(x + (w >> 1), 17, 2, 0xa8743c).poly([[x + 2, 19], [x + w - 2, 19], [x + w, 26 + k], [x, 26 + k]], 0xd6a24c).vline(x + 2, 20, 5 + k, 0xfbe6a0).hline(x, 26 + k, w, 0xa8743c).rect(x + (w >> 1), 27 + k, 1, 2, 0x7a5030);
     }
-    const shop = new Bitmap(b.w, 48);
-    SHOPS[name]![1](shop);
-    b.blit(shop, 0, b.h - 48);
-  },
+    // A compass, a lantern, a spyglass on its stand.
+    b.oval(29, 36.5, 4.5, 4.5, 0xa8743c).oval(29, 36.5, 3.5, 3.5, 0xfff3d9).vline(29, 34, 3, CRAB[2]).vline(29, 37, 3, NAVY[2]);
+    b.rect(39, 33, 6, 8, 0xd6a24c).rect(40, 35, 4, 4, 0xffe9a8, MAT.glow).hline(40, 32, 4, 0xa8743c).hline(39, 40, 6, 0x7a5030);
+    b.line(50, 38, 62, 32, 0xd6a24c).line(50, 37, 62, 31, 0xf0c868).line(56, 36, 53, 41, 0x7a5030).line(56, 36, 59, 41, 0x7a5030);
+    b.hline(22, 41, 46, DRIFT[3]);
+  }],
 };

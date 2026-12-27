@@ -40,7 +40,7 @@ export interface Feature {
 /** Metres from the edge of the road down to the water of the lake. The terrain shader knows it as 29 pixels. */
 export const POND_DROP = 2.4;
 
-/** The height of the water in a hole that is a lake (`data` 2). */
+/** The height of the water in a hole that is a lake (`data` 2), or a cut through a quay (`data` 1, but not on a bridge). */
 export const waterOf = (f: Feature): number => Math.min(f.y0, f.y1) - POND_DROP;
 
 export interface Leg {

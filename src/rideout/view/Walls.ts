@@ -26,6 +26,8 @@ export class Walls {
   private readonly end = new Uint8Array(MOST);
   /** First house that is still ahead. */
   at = 0;
+  /** Slices that are not painted yet: from far to near, each one once. */
+  private left = 0;
 
   constructor(side: 0 | 1) {
     this.side = side;
@@ -33,6 +35,16 @@ export class Walls {
 
   reset(): void {
     this.at = 0;
+  }
+
+  /** Where the next slice begins. */
+  get far(): number {
+    return this.left > 0 ? this.z[this.left - 1]! : -1e9;
+  }
+
+  /** Paints it. */
+  next(s: Stage): void {
+    this.draw(s, --this.left);
   }
 
   /** Cuts the houses into slices. */
@@ -70,6 +82,7 @@ export class Walls {
         out = on;
       }
     }
+    this.left = this.n;
   }
 
   private push(s: Stage, z0: number, z1: number, out: number, house: number, end: 0 | 1): void {
@@ -94,7 +107,7 @@ export class Walls {
     this.x1[n] = out > 0 ? x + wide : x;
   }
 
-  draw(s: Stage, n: number): void {
+  private draw(s: Stage, n: number): void {
     const { b, lens } = s;
     const right = this.side === 1;
     const h = s.layout.houses[this.side][this.house[n]!]!;
@@ -110,7 +123,7 @@ export class Walls {
     const end = this.end[n] === 1;
     // The sun comes from the upper left: the left side of the street stands in its own shade. Against the sunset both do.
     const tone = between(end ? 0x9a94b4 : right ? 0xffffff : 0xdcd6e6, end ? 0x6a4a78 : 0xa07aa0, s.sunset * (0.6 + 0.4 * s.dusk));
-    b.pen().fog(s.haze(d)).seed(h.seed);
+    b.pen().fog(s.haze(d)).seed(h.seed).stands(foot);
     if (!h.art) {
       b.ink(shade(h.color, tone), solid).rect(x0, top, x1 - x0, hem - top);
       return;

@@ -26,7 +26,7 @@ export interface CourseOptions {
 }
 
 /** Sections that need a quiet stretch before and after them. */
-const BIG: ReadonlySet<SectionName> = new Set(['gap', 'rooftops', 'scaffold', 'subway', 'loop', 'kicker', 'awnings', 'signature', 'descent']);
+const BIG: ReadonlySet<SectionName> = new Set(['crown', 'gap', 'rooftops', 'scaffold', 'subway', 'loop', 'kicker', 'awnings', 'signature', 'descent']);
 
 /** Metres from the crest to the bottom of the deepest valley. The picture is 22.5 high. */
 const TALLEST = 18.5;
@@ -37,17 +37,26 @@ const TALLEST = 18.5;
  */
 const LANDING = 1.36;
 
+/** Degrees. No ramp behind a long slope is steeper: he flies far there, and not as high as a bird. */
+const FLAT = 29;
+
 /** Metres from one waiting cab to the next. */
 const CAB_ROOM = 5.9;
 
+/** By how much the hills of a neighborhood are lower at its beginning and higher at its end, and by how many degrees they are gentler and steeper. */
+const SWELL = 0.27;
+const STEEPER = 2;
+/** Metres before the end of a neighborhood from which on the slope before its last leap has to come. Slope and ramp are as long as that. */
+const CROWN = 140;
+
 /**
- * Three ways to begin a ride: down, up, down, up, down, up, each as height, steepness and length of the bend. They are
- * the best of eight thousand, tried with thumbs from a fifth of a second too early to a third too late.
+ * Three ways to begin a ride: down, up, down, up, down, up, each as height, steepness and length of the bend. Sammy comes rolling in with some speed
+ * (`rollSpeed`), so the first slope is there at once, and whoever lets go at its foot is in the air three and a half seconds after the start.
  */
 const STARTS: readonly (readonly (readonly [number, number, number])[])[] = [
-  [[12, 29, 15], [4.6, 12.8, 3.7], [12.7, 20.8, 10.2], [6.5, 12.1, 4.8], [13.9, 17, 15.1], [10, 20, 7.4]],
-  [[14, 28.2, 13.6], [4.6, 11.7, 4.2], [14, 25.4, 12.6], [7.2, 13.5, 6.2], [14, 19.2, 15.9], [10, 17.1, 8.3]],
-  [[13.7, 26.5, 14], [4.4, 11.5, 4], [11.7, 24.4, 9], [6.8, 13.3, 6.1], [13.9, 19.2, 11.7], [10, 15.5, 7.9]],
+  [[18, 28, 15], [6.4, 17.5, 3.6], [15.5, 23, 10.2], [6.5, 12.1, 4.8], [13.9, 17, 15.1], [10, 20, 7.4]],
+  [[19, 27, 13.6], [6.6, 16.5, 3.8], [16, 25.4, 11.6], [7.2, 13.5, 6.2], [14, 19.2, 15.9], [10, 17.1, 8.3]],
+  [[18, 26.5, 14], [6.2, 17, 3.7], [15, 24.4, 9], [6.8, 13.3, 6.1], [13.9, 19.2, 11.7], [10, 15.5, 7.9]],
 ];
 
 /** Metres of finished road the scout needs in front of it to make the same choices every time. */
@@ -68,11 +77,15 @@ export class TerrainGenerator {
   private signed = false;
   /** Where in the neighborhood its great moment comes, as a share of its length. */
   private signAt = 0.95;
+  /** Its biggest hill has been laid: the next piece of road belongs to the next place. */
+  private crowned = false;
+  /** Every neighborhood is a wave: -1 where it opens, wide and easy, 1 towards its end, where the hills are high, steep and close. */
+  private swell = 0;
   /** Where the street of this neighborhood is dug up, as shares of its length. */
   private digs: number[] = [];
   /** The cabs of this neighborhood are waiting somewhere. The first one has them in its opening. */
   private hailed = true;
-  private hailAt = 0.4;
+  private hailAt = 0.25;
   /** The subway of this neighborhood has been built, if it has a station. */
   private dived = false;
   /** Where the level road under the last drop begins. */
@@ -135,13 +148,23 @@ export class TerrainGenerator {
   private section(): void {
     const { rng } = this;
     const x = this.road.x;
-    this.d = clamp(this.opts.difficulty(Math.max(0, x - this.startX)), 0, 1.6);
+    this.d = clamp(this.opts.difficulty(Math.max(0, x - this.startX)), 0, 2.2);
 
-    if (x >= this.legEnd) this.nextStage();
+    const crown = this.legEnd - (this.stage.last ?? CROWN);
+    // No neighborhood goes without its moment: in a short one the peak waits for it.
+    if (x >= crown && !this.crowned && (this.signed || this.stage.last)) {
+      this.crowned = true;
+      this.swell = 1;
+      this.record('crown', () => this.crown());
+      return;
+    }
+    if (x >= this.legEnd && this.crowned) this.nextStage();
 
     const prev = this.last[this.last.length - 1];
     const leg = this.track.legs[this.track.legs.length - 1]!;
     const into = (x - leg.x0) / (this.stage.length || 1);
+    const from = Math.max(0, leg.x0);
+    this.swell = Number.isFinite(crown) ? lerp(-1, 1, clamp01((x - from) / (crown - from))) : 0;
 
     // Where there is a station, there is a way down: nobody should have to be lucky to find the low road.
     // It comes before anything else that is due, whatever the last piece of road was: the pieces are so long that there is no room for it later.
@@ -161,14 +184,7 @@ export class TerrainGenerator {
       return;
     }
 
-    // And the street is dug up somewhere: momentum is the only way across. Never twice in a row.
-    if (into >= this.digs[0]! && (prev !== 'gap' || this.track.legs.length === 1) && Number.isFinite(this.legEnd)) {
-      this.digs.shift();
-      this.record('gap', () => this.gap());
-      return;
-    }
-
-    // Every neighborhood with a street has cabs waiting in it.
+    // Most neighborhoods with a street have cabs waiting in them, before the hills get big.
     const { surface } = this.stage;
     if (!this.hailed && into > this.hailAt && surface !== 'bridge' && surface !== 'park' && surface !== 'hill' && !BIG.has(prev!) && Number.isFinite(this.legEnd)) {
       this.hailed = true;
@@ -176,6 +192,13 @@ export class TerrainGenerator {
         this.record('kicker', () => this.kicker());
         return;
       }
+    }
+
+    // And the street is dug up somewhere: momentum is the only way across. Never twice in a row, except in the first neighborhood.
+    if (into >= this.digs[0]! && (prev !== 'gap' || leg.x0 < 0) && Number.isFinite(this.legEnd)) {
+      this.digs.shift();
+      this.record('gap', () => this.gap());
+      return;
     }
 
     const mix = Object.entries(this.stage.mix) as [SectionName, number][];
@@ -213,23 +236,21 @@ export class TerrainGenerator {
     const from = this.stage;
     this.stage = STAGES[this.stageIndex]!;
     this.legEnd = this.road.x + this.stage.length;
-    this.signed = this.dived = this.hailed = false;
-    this.signAt = this.rng.range(0.4, 0.64);
-    this.hailAt = this.rng.range(0.3, 0.46);
-    const digAt = this.rng.chance(0.5) ? this.rng.range(0.14, 0.34) : this.rng.range(0.68, 0.8);
+    this.signed = this.dived = this.hailed = this.crowned = false;
+    this.swell = -1;
+    this.signAt = this.stage.last ? Infinity : this.rng.range(0.36, 0.52);
+    this.hailAt = this.rng.chance(0.75) ? 0.1 : Infinity;
     // The third hole of a ride comes soon after the second: whoever does nothing has seen enough by then.
-    this.digs = [!this.opts.intro && this.track.legs.length === 1 ? 0 : digAt];
+    this.digs = [!this.opts.intro && leg.x0 < 0 ? 0 : this.rng.range(0.1, 0.4)];
     this.track.legs.push({ stage: this.stageIndex, cycle: this.cycle, x0: this.road.x, x1: this.legEnd, plan: this.legEnd });
     this.track.addFeature('boundary', this.road.x, this.road.x, this.road.y, 0, this.stageIndex, this.rng.int(0, 1 << 20));
-    // Bridges are climbed onto and rolled off.
-    if (this.stage.surface === 'bridge' && from.surface !== 'bridge') this.approach(1);
-    else if (this.stage.surface !== 'bridge' && from.surface === 'bridge') this.approach(-1);
+    this.record('arrival', () => this.arrive(this.stage.surface === 'bridge' && from.surface !== 'bridge'));
   }
 
   private lay(name: SectionName): void {
     switch (name) {
-      case 'rollers': return this.rollers(this.rng.int(2, 3));
-      case 'range': return this.range(this.rng.int(2, 3));
+      case 'rollers': return this.rollers(this.rng.int(1, 2));
+      case 'range': return this.range(this.rng.int(1, 2));
       case 'ripples': return this.ripples(this.rng.int(4, 5));
       case 'valley': return this.valley();
       case 'descent': return this.descent();
@@ -246,7 +267,8 @@ export class TerrainGenerator {
       case 'waves': return this.waves();
       case 'spans': return this.spans(this.rng.int(3, 4));
       case 'awnings': return this.awnings();
-      case 'signature': return this.signature();
+      case 'blocks': return this.blocks(this.rng.int(1, 2));
+      case 'steps': return this.steps(this.rng.int(3, 4));
     }
   }
 
@@ -254,16 +276,17 @@ export class TerrainGenerator {
 
   private hillH(scale = 1): number {
     // From every crest the bottom of the valley has to be in the picture.
-    return Math.min(TALLEST, this.rng.range(this.stage.h[0], this.stage.h[1]) * scale * (1 + 0.12 * this.d));
+    return Math.min(TALLEST, this.rng.range(this.stage.h[0], this.stage.h[1]) * scale * (0.92 + 0.28 * this.d) * (1 + SWELL * this.swell));
   }
 
   private hillDeg(plus = 0): number {
-    return Math.min(36, this.rng.range(this.stage.deg[0], this.stage.deg[1]) + plus + 1.5 * this.d);
+    return Math.min(36, this.rng.range(this.stage.deg[0], this.stage.deg[1]) + plus + 3.5 * this.d - 1 + STEEPER * this.swell);
   }
 
-  /** Down a long slope of height `h` into the valley. */
+  /** Down a long slope of height `h` into the valley. From the second lap on it gets shorter and steeper: less room to come down in, and that is what ends the ride of a master. */
   private plunge(h: number, deg: number, bowl: number): void {
-    this.road.drop(h, Math.atan(Math.tan(deg * DEG) / LANDING) / DEG, bowl * (1 + LANDING) / 2);
+    const room = LANDING - 0.3 * clamp01(this.d - 1);
+    this.road.drop(h, Math.atan(Math.tan(deg * DEG) / room) / DEG, bowl * (1 + room) / 2);
   }
 
   private lipLen(scale = 1): number {
@@ -289,7 +312,7 @@ export class TerrainGenerator {
    * one he rolls until he points down again, and the flight over the first of them is lost.
    */
   private ramp(h: number, low: number, stretch = 1): void {
-    this.road.rise(h * this.rng.range(0.37, 0.45), this.hillDeg(-1), this.lipLen(0.32 * stretch));
+    this.road.rise(h * this.rng.range(0.37, 0.45), Math.min(FLAT, this.hillDeg(-1)), this.lipLen(0.32 * stretch));
     this.low(low, stretch);
   }
 
@@ -306,21 +329,22 @@ export class TerrainGenerator {
       road.drop(2.45 * stretch, this.hillDeg(steep - 4), rng.range(3.3, 3.9) * tight * stretch);
       // The last one stands in front of a long slope. It only lets him go: a kick up there would take him as high as a house above it.
       const last = i === n - 1;
-      road.rise(1.95 * stretch, this.hillDeg(steep - (last ? 16 : 6)), rng.range(2.2, 2.5) * (last ? 2 : 1) * tight * stretch);
+      road.rise(1.95 * stretch, Math.min(FLAT, this.hillDeg(steep - (last ? 16 : 6))), rng.range(2.2, 2.5) * (last ? 2 : 1) * tight * stretch);
     }
   }
 
-  /** How many low hills stand in the next row. The rows grow as the ride goes on. */
+  /** How many low hills stand in the next row. The rows grow as the ride goes on, and in every neighborhood from its beginning to its end. */
   private row(): number {
     const u = this.rng.next();
-    return u < 0.3 - 0.15 * this.d ? 1 : u < 0.92 - 0.3 * this.d ? 2 : 3;
+    const d = this.d + 0.4 * this.swell;
+    return u < 0.3 - 0.15 * d ? 1 : u < 0.92 - 0.3 * d ? 2 : 3;
   }
 
   private rollers(n: number): void {
     for (let i = 0; i < n; i++) this.leap(1, this.rng.range(0.85, 1.1), 1.1);
   }
 
-  /** Two or three long slopes with a row of low hills behind each. */
+  /** One or two long slopes with a row of low hills behind each. */
   private range(n: number): void {
     for (let i = 0; i < n; i++) this.leap(this.row(), this.rng.range(0.9, 1.1));
   }
@@ -332,18 +356,42 @@ export class TerrainGenerator {
 
   private waves(): void {
     const n = this.rng.int(2, 3);
-    for (let i = 0; i < n; i++) this.leap(this.rng.int(1, 2), this.rng.range(1.05, 1.2), 1.25);
+    for (let i = 0; i < n; i++) this.leap(this.rng.int(1, 2), this.rng.range(1, 1.25), 1.3);
   }
 
   /** One like the other, as the cables hang above them: a long slope, the ramp, two low hills. Whoever has found the beat of the first flies over all of them. */
   private spans(n: number): void {
     const { road } = this;
-    const [h, down, bowl, up, lip] = [this.hillH(1.1), this.hillDeg(2), this.bowlLen(0.8), this.hillDeg(-1), this.lipLen(0.32)];
+    const [h, down, bowl, up, lip] = [this.hillH(1.1), this.hillDeg(2), this.bowlLen(0.8), Math.min(FLAT, this.hillDeg(-1)), this.lipLen(0.32)];
     for (let i = 0; i < n; i++) {
       this.plunge(h, down, bowl);
       road.rise(h * 0.42, up, lip);
       this.low(2, 0.9);
     }
+  }
+
+  /** Down a steep street, over a crossing, and the next block falls away behind it. */
+  private blocks(n: number): void {
+    const { road } = this;
+    for (let i = 0; i < n; i++) {
+      this.plunge(this.hillH(0.85), this.hillDeg(1), this.bowlLen(0.8));
+      road.rise(1.9, this.hillDeg(-1), 3);
+      road.flat(this.rng.range(1, 3));
+    }
+    this.plunge(this.hillH(1), this.hillDeg(1), this.bowlLen(0.9));
+    this.ramp(this.hillH(1.1), 1);
+  }
+
+  /** Short ones, close together, one like the other: whoever keeps their quick beat hops from slope to slope. */
+  private steps(n: number): void {
+    const { road } = this;
+    const [h, down, up] = [this.hillH(0.5), this.hillDeg(-3), this.hillDeg(-6)];
+    this.plunge(this.hillH(0.9), this.hillDeg(), this.bowlLen(0.75));
+    for (let i = 0; i < n; i++) {
+      road.rise(h * 0.72, up, 3);
+      road.drop(h, down, 6);
+    }
+    this.ramp(this.hillH(1), 1);
   }
 
   private valley(): void {
@@ -432,14 +480,43 @@ export class TerrainGenerator {
     this.levelFrom = r.x;
   }
 
-  private approach(dir: number): void {
-    const r = this.road;
-    if (dir > 0) {
-      this.plunge(this.hillH(1.1), this.hillDeg(), this.bowlLen());
-      r.rise(this.hillH(1), this.hillDeg(-2), this.lipLen());
-    } else {
-      this.leap(1, 1.35, 1.1);
+  /**
+   * The next place opens under him: he comes flying over its first crest (`kick`), and has a long slope and a wide valley there to come down in. Bridges are climbed onto.
+   */
+  private arrive(up: boolean): void {
+    this.road.rise(1.5, 3.5, 14);
+    this.plunge(TALLEST, FLAT, this.bowlLen(1.1));
+    if (up) this.road.rise(this.hillH(1), this.hillDeg(-2), this.lipLen());
+    else {
+      this.road.rise(this.hillH(0.35), Math.min(FLAT, this.hillDeg(-1)), this.lipLen(0.32));
+      this.low(1);
     }
+  }
+
+  /**
+   * The end of a neighborhood is its peak, and before a peak it gets quiet: no more low hills, but one long and gentle slope, three seconds with both wheels on the road. It is
+   * the deepest of all, so nowhere does he come to a ramp faster.
+   */
+  private crown(): void {
+    if (this.stage.last) return this.signature();
+    this.road.drop(24, 13, this.bowlLen(1.4));
+    this.kick();
+  }
+
+  private takeOff(h: number): void {
+    this.plunge(h, this.hillDeg(1), this.bowlLen(0.95));
+    this.kick();
+  }
+
+  /**
+   * The great leap over the border: a crisp ramp and a shallow dip. Forty-three metres on stands the crest of the next place (`arrive`). Whoever gets over it comes down on the
+   * long slope behind, well over a second after the ramp, and has never been high above the road. With low hills in the dip, or that slope right behind the ramp,
+   * everybody would come down on the first of them, because that is where speed is.
+   */
+  private kick(): void {
+    const { road } = this;
+    road.rise(6, FLAT, this.lipLen(0.3));
+    road.drop(4.2, 18, 7);
   }
 
   // ------------------------------------------------------------------ street furniture sections
@@ -447,21 +524,18 @@ export class TerrainGenerator {
   /** The first forty seconds. Everything the game is about, without a word of instruction needed. */
   private opening(): void {
     const r = this.road;
-    r.drop(7.6, 21.5, 12.5);
-    this.riseTo(3.2, 18, 7);
-    r.flat(5);
-    const lip = addKicker(this.track, r.x - 1.5, 5.4, 25, this.seed);
-    r.flat(5.5);
-    addTaxi(this.track, lip + 3.2, 0, this.seed);
-    r.flat(5);
-    r.crest(7);
-    // Three long slopes behind low lips: whoever presses when Sammy starts to fall comes down well, early or late.
-    r.drop(11.5, 27.5, 13);
-    r.rise(7.5, 17, 5.8);
-    r.drop(11, 21, 16.5);
-    r.rise(7.8, 16, 5.5);
-    r.drop(9.9, 17, 10);
-    r.rise(8.4, 16, 7.5);
+    // Russian Hill: a steep street, a crossing, and the next one falls away behind it. Whoever dives and lets go somewhere near the bottom sails over the
+    // crossing and comes down on the slope behind it, a moment early or late. The second one goes deeper and throws him higher.
+    r.drop(12.8, 27, 9);
+    r.rise(1.8, 24, 3);
+    r.flat(3);
+    r.drop(14.7, 25, 9);
+    r.rise(1.9, 31, 3);
+    r.flat(0.5);
+    this.dropTo(16, 26, 14);
+    // An easy climb to get his breath back. It also brakes whoever has held on all the way: these low lips cost his legs little, a third one would throw him.
+    this.riseTo(6.7, 9, 9);
+    this.kicker(8.8, 20, 0.8);
   }
 
   /** Every other ride: three big jumps at once, never twice the same. Surprises come later. */
@@ -489,12 +563,12 @@ export class TerrainGenerator {
     this.leap(this.row());
   }
 
-  /** A ramp and a rank of waiting cabs, parked where riders come down: from who just rolled to who dived all the way. */
-  private kicker(): void {
+  /** A ramp and a rank of waiting cabs, parked where riders come down: from who just rolled to who dived all the way. `next` is the size of the hill behind them. */
+  private kicker(h = this.hillH(1), slope = Math.atan(Math.tan(this.hillDeg() * DEG) / LANDING) / DEG, next = 1): void {
     const r = this.road;
     const from = r.x;
     // As long as the slopes where flights end: whoever comes over it from the hills before must not hit the street at its foot.
-    this.dropTo(this.hillH(1), Math.atan(Math.tan(this.hillDeg() * DEG) / LANDING) / DEG, 11);
+    this.dropTo(h, slope, 11);
     r.flat(6);
     const deg = this.rng.range(24, 27);
     const lip = addKicker(this.track, r.x - 1, 5.6, deg, this.seed);
@@ -509,10 +583,10 @@ export class TerrainGenerator {
     for (let i = 0; i < cabs; i++) addTaxi(this.track, first + i * CAB_ROOM, this.rng.int(0, 5), this.seed);
     this.railway();
     r.crest(8);
-    this.leap(this.row());
+    this.leap(this.row(), next);
   }
 
-  private loop(count: number): void {
+  private loop(count: number, last = false): void {
     const r = this.road;
     this.dropTo(this.hillH(1.25), this.hillDeg(2), 13);
     for (let i = 0; i < count; i++) {
@@ -522,7 +596,8 @@ export class TerrainGenerator {
     }
     this.railway();
     r.crest(this.lipLen());
-    this.leap(this.row());
+    if (last) this.takeOff(this.hillH(1));
+    else this.leap(this.row());
   }
 
   // ------------------------------------------------------------------ gaps
@@ -555,14 +630,14 @@ export class TerrainGenerator {
    * before them, however fast, still comes down on one of the two: on the ramp he would lose the speed he needs, and nothing he could do then
    * would get him across.
    */
-  private gap(scale = 1): void {
+  private gap(scale = 1, last = false): void {
     const r = this.road;
     r.arc(9, -0.1).run(16).crest(12);
     const x0 = r.x;
     // That stretch has already brought him down a little. With the whole height on top of it, whoever never presses would clear every hole.
     const h = Math.min(TALLEST, this.hillH(0.5) + 10) - 2.5;
     r.drop(h, this.rng.range(21, 23), this.bowlLen(1.05));
-    const mLip = Math.tan(this.rng.range(19, 23) * DEG);
+    const mLip = Math.tan((this.rng.range(19, 23) - (last ? 4 : 0)) * DEG);
     const m = Math.tan(this.hillDeg(-2) * DEG);
     const from = r.y;
     r.arc(clamp((2 * m) / Math.max(0.05, r.k), 6, 16), mLip);
@@ -582,7 +657,7 @@ export class TerrainGenerator {
     f.t = 0;
     this.track.addFeature('sign', x0 + 4, x0 + 4, 0, 0, this.stage.gap === 'pit' ? 1 : 2, 0);
     // The far side starts already tipping over, so a normal flight meets a matching slope.
-    r.gap(width, -drop, -Math.tan(9 * DEG), f.data === 2 ? POND_DROP : 0);
+    r.gap(width, -drop, -Math.tan(9 * DEG), f.data === 0 || this.stage.surface === 'bridge' ? 0 : POND_DROP, f.data === 2);
     r.crest(6);
     // Behind it a slope as long and as gentle as those where the other flights end. Whoever comes over the hole fast is up there for a second and a half,
     // and the next hill must not stand where he comes down.
@@ -591,7 +666,8 @@ export class TerrainGenerator {
     r.run(this.rng.range(21, 26) * LANDING);
     const bowl = this.bowlLen(1.1);
     r.arc(bowl, 0, (2 * far) / bowl);
-    this.ramp(this.hillH(1.2), this.row());
+    if (last) this.kick();
+    else this.ramp(this.hillH(1.2), this.row());
   }
 
   // ------------------------------------------------------------------ second storeys
@@ -773,7 +849,7 @@ export class TerrainGenerator {
         return this.leap(2, 1.1);
       case GOLDEN_GATE: // One long run down the middle of the span and out over the strait.
         this.descent();
-        return this.gap(1.05);
+        return this.gap(1.05, true);
       case OCEAN_BEACH: // Along the row, from roof to roof, with the sea beside him.
         return this.rooftops(5);
       case HAIGHT: // The scaffold of the painters. They are never done.
@@ -781,22 +857,20 @@ export class TerrainGenerator {
       case TWIN_PEAKS: { // Two of them, side by side, and both are the highest.
         const h = 19;
         this.plunge(h, 31, 17);
-        r.rise(h * 0.98, 30, 10);
-        this.plunge(h * 0.8, 31, 15);
-        r.rise(h * 0.8, 30, 10);
-        return this.leap(2, 1.1);
+        r.rise(h * 0.85, 24, 10);
+        return this.takeOff(h);
       }
       case PARK_STAGE: { // The great lawn, then the lake.
         const h = 19;
         this.plunge(h, 31, 18);
         r.rise(h * 0.72, 29, 12);
-        return this.gap(1);
+        return this.gap(1, true);
       }
       case MISSION: // Down the whole length of the park and over the lowriders.
         this.descent();
         return this.kicker();
       case CHINATOWN: // Twice around under the lanterns.
-        return this.loop(2);
+        return this.loop(2, true);
       case BAY_BRIDGE: { // Up the great cable to the top of the tower and down the other side.
         this.dropTo(this.hillH(0.9), 26, 12);
         r.flat(8);
@@ -825,12 +899,11 @@ export class TerrainGenerator {
         track.addFeature('tower', top - 3.4, top + 3.4, deck, p.curve.y(top), 1, 0);
         r.flat(p.x1 - r.x + 3);
         r.crest(9);
-        this.leap(this.row(), 1.05);
-        return;
+        return this.takeOff(this.hillH(0.8));
       }
       default: // Out over the harbour and into a new day.
         this.valley();
-        return this.gap(1.05);
+        return this.gap(1.05, true);
     }
   }
 
@@ -845,7 +918,7 @@ export class TerrainGenerator {
     if (!this.scoutStarted) {
       this.scoutStarted = true;
       scout.ghost = true;
-      scout.spawn(track, 0, PHYSICS.startSpeed);
+      scout.spawn(track, 0, this.opts.intro ? PHYSICS.startSpeed : PHYSICS.rollSpeed);
       scout.listener = {
         onTakeoff: () => {
           this.pathLen = 0;

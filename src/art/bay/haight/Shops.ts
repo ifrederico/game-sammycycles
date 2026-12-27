@@ -28,14 +28,14 @@ export const shirt = (b: Bitmap, x: number, y: number, k: number): void => {
 };
 
 /** The painted board over a shop: a border, a ground, and the word. */
-const sign = (b: Bitmap, text: string, ground: Ramp, top: number, foot: number, edge = GOLDEN, middle = b.w / 2): void => {
+export const sign = (b: Bitmap, text: string, ground: Ramp, top: number, foot: number, edge = GOLDEN, middle = b.w / 2): void => {
   b.rect(1, 1, b.w - 2, 16, ground[2]).rect(1, 10, b.w - 2, 7, mix(ground[2], ground[1], 0.5));
   b.hline(1, 1, b.w - 2, edge[4]).hline(1, 16, b.w - 2, edge[1]).vline(1, 1, 16, edge[3]).vline(b.w - 2, 1, 16, edge[1]);
   swell(b, middle, 3, text, top, foot, ground[0]);
   b.shade(0, 17, b.w, 2, 0.75);
 };
 
-const base = (b: Bitmap, r: Ramp): void => {
+export const base = (b: Bitmap, r: Ramp): void => {
   front(b, r);
   for (let x = 6; x < b.w - 6; x += 12) b.rect(x, 43, 8, 1, r[3]);
 };

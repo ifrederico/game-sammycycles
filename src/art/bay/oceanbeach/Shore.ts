@@ -14,7 +14,9 @@ export const SAND = { wet: 0x9d9a9b, damp: 0xbfab8f, dry: 0xdcc69c, light: 0xedd
 /** Width of every piece of water, and heights of the swell, of breaking waves and of the white water after them. */
 export const WAVE_W = 256;
 export const SWELL = [3, 4, 6] as const;
-export const BREAKER = [8, 10, 13] as const;
+export const BREAKER = [8, 10, 12, 13, 12] as const;
+/** How far the lip has come down in each of them: it begins as a few white tips, and runs along the wave until only a green shoulder is left. */
+const PEEL = [-1.05, -0.72, -0.4, -0.12, 0.2] as const;
 export const BORE = [8, 6, 4] as const;
 export const FRAMES = 3;
 /** Where along a breaking wave its shoulder is still green: that is where somebody rides it. */
@@ -44,12 +46,12 @@ const swell = (h: number): Bitmap => make(WAVE_W, h + 2, (b) => {
 });
 
 /** The same wave when it feels the ground: it stands up, glows green and tips over from both sides. */
-const breaker = (h: number, n: number): Bitmap => make(WAVE_W, h + 3, (b) => {
+const breaker = (h: number, peel: number, n: number): Bitmap => make(WAVE_W, h + 3, (b) => {
   const rng = new Rng(h * 31 + n);
   for (let x = 0; x < WAVE_W; x++) {
     // How far the lip has come down: all the way at the ends, not at all at the shoulder.
     const d = Math.abs(((x - SHOULDER + WAVE_W * 1.5) % WAVE_W) - WAVE_W / 2) / (WAVE_W / 2);
-    const fall = Math.min(1, Math.max(0, d * 1.75 - 0.32 + wavy(x, 5, 11, n) * 0.09));
+    const fall = Math.min(1, Math.max(0, d * 1.75 + peel + wavy(x, 5, 11, 0) * 0.16 + wavy(x, 9, 17, n) * 0.05));
     const e = Math.max(3, Math.round(h * (0.8 + 0.2 * (1 - d)) + wavy(x, 3, 7, h) * 0.6));
     const y = h - e;
     for (let j = 0; j < e; j++) {
@@ -70,7 +72,7 @@ const breaker = (h: number, n: number): Bitmap => make(WAVE_W, h + 3, (b) => {
     } else b.px(x, h, SEA.deep);
   }
   // Spray torn off the crest by the wind from the land.
-  for (let i = 0; i < 16; i++) b.px(rng.int(0, WAVE_W - 1), rng.int(0, 2), SEA.foam);
+  for (let i = 0; i < 16 + peel * 12; i++) b.px(rng.int(0, WAVE_W - 1), rng.int(0, 2), SEA.foam);
 });
 
 /** What is left of it: a white roll with a bright top. */
@@ -264,7 +266,7 @@ const BLACK = 0x2b3350;
 export const drawShore = (atlas: Atlas): void => {
   SWELL.forEach((h, i) => atlas.add(`ob-swell-${i}`, swell(h), 0, h));
   for (let n = 0; n < FRAMES; n++) {
-    BREAKER.forEach((h, i) => atlas.add(`ob-breaker-${i}-${n}`, breaker(h, n), 0, h));
+    BREAKER.forEach((h, i) => atlas.add(`ob-breaker-${i}-${n}`, breaker(h, PEEL[i]!, n), 0, h));
     BORE.forEach((h, i) => atlas.add(`ob-bore-${i}-${n}`, bore(h, n), 0, h));
     atlas.add(`ob-lace-${n}`, lace(n), 0, 3);
     atlas.add(`ob-wash-${n}`, wash(n), 0, 8);

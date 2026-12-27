@@ -4,6 +4,7 @@ import { TINY } from '../../Font.ts';
 import { C, R, type Ramp } from '../../Palette.ts';
 import type { House } from '../Pack.ts';
 import { BLUE, BRICK, CRAB, CRUST, DRIFT, GLOOM, NAVY, ORANGE, RUST, SAND, SEA, WHITE, arch, battens, bulbs, clapboard, gable, lettering, pot, stilts } from './Tools.ts';
+import { WORKS } from './Works.ts';
 
 const mids = (coats: readonly Ramp[]): number[] => coats.map((r) => r[2]);
 const TANNED = [0xd79a6c, 0xad7352, 0xd07a5a] as const;
@@ -389,13 +390,14 @@ const baths = (b: Bitmap, coat: number): void => {
 
 /** They smoke, salt, bake and mend, and upstairs somebody sleeps through it all. */
 export const HOUSES: Readonly<Record<string, House>> = {
-  'fw-pier': { w: 96, h: 112, eaves: 80, walls: mids(PIER), draw: pier },
-  'fw-fish': { w: 72, h: 128, eaves: 80, walls: mids(FISH).map((c) => mix(c, DRIFT[1], 0.6)), draw: onStilts },
-  'fw-cannery': { w: 96, h: 168, eaves: 104, walls: mids(CANNERY), draw: cannery },
-  'fw-bakery': { w: 72, h: 116, eaves: 92, walls: mids(BAKERY), draw: bakery },
-  'fw-arcade': { w: 84, h: 100, eaves: 74, walls: mids(ARCADE), draw: arcade },
-  'fw-loft': { w: 48, h: 118, eaves: 83, walls: mids(LOFT), draw: loft },
-  'fw-hotel': { w: 72, h: 150, eaves: 132, walls: mids(HOTEL), draw: hotel },
-  'fw-baths': { w: 96, h: 90, eaves: 34, walls: mids(BATHS), draw: baths },
-  'fw-grill': { w: 96, h: 98, eaves: 56, walls: mids(GRILL), draw: grill },
+  'fw-pier': { w: 96, h: 112, eaves: 80, walls: mids(PIER), shops: ['PIER 3', 'PIER 5', 'PIER 7'], draw: pier },
+  'fw-fish': { w: 72, h: 128, eaves: 80, walls: mids(FISH).map((c) => mix(c, DRIFT[1], 0.6)), shops: FISH_WORD, draw: onStilts },
+  'fw-cannery': { w: 96, h: 168, eaves: 104, walls: mids(CANNERY), shops: CANNERY_WORD, draw: cannery },
+  'fw-bakery': { w: 72, h: 116, eaves: 92, walls: mids(BAKERY), shops: BAKERY_WORD, draw: bakery },
+  'fw-arcade': { w: 84, h: 100, eaves: 74, walls: mids(ARCADE), shops: ARCADE.map(() => 'ARCADE'), draw: arcade },
+  'fw-loft': { w: 48, h: 118, eaves: 83, walls: mids(LOFT), shops: LOFT_WORD, draw: loft },
+  'fw-hotel': { w: 72, h: 150, eaves: 132, walls: mids(HOTEL), shops: HOTEL_WORD, draw: hotel },
+  'fw-baths': { w: 96, h: 90, eaves: 34, walls: mids(BATHS), shops: BATHS_WORD, draw: baths },
+  'fw-grill': { w: 96, h: 98, eaves: 56, walls: mids(GRILL), shops: GRILL.map(() => 'CHOWDER'), draw: grill },
+  ...WORKS,
 };

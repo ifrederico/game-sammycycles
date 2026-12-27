@@ -5,7 +5,7 @@ import { ears, faceOn, noggin, spotX } from './Globe.ts';
 import { ADULT, CHROME, CITY_BIKE, PEACH, RX, RY, WHITE, cloth, faceTone, headX, headY, wear } from './Heads.ts';
 import { CROWN, combed, grows, lugs } from './Nape.ts';
 import type { Pose, Rig } from './Rig.ts';
-import { OTHER, grasps, feet, rears, slides, thrown, type Thrown } from './Thrown.ts';
+import { grasps, feet, rears, slides, thrown, type Thrown } from './Thrown.ts';
 import { WAIT } from './Wait.ts';
 
 /** In `own`: the cup is in his hand. */
@@ -524,7 +524,7 @@ export const suit: Cast = {
     grasps(r, p, pose, n);
     if (pose === 'hitL' || pose === 'hitR') thrown(r, pose === 'hitL' ? -1 : 1, HIT[n]!);
   },
-  holds: (pose, n) => (pose === 'hitR' ? OTHER[n]! : pose === 'cheer' ? { behind: true } : null),
+  holds: (pose) => (pose === 'cheer' ? { behind: true } : null),
   head: (r, p) => {
     // The tie flies over his shoulder, and tells how fast he is. The head goes over it.
     const w = Math.sin(p.crank + 1) * 1.8;

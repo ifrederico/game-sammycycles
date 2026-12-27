@@ -1,4 +1,4 @@
-import type { Hand, PoseId } from '../../../rideout/Contract.ts';
+import type { PoseId } from '../../../rideout/Contract.ts';
 import type { Pose, Rig } from './Rig.ts';
 import { mirrored, puppet, type Puppet, type Reach } from './Puppet.ts';
 
@@ -32,9 +32,6 @@ export const thrown = (r: Rig, s: -1 | 1, d: Thrown): void => {
   const whole: Puppet = { ...rest, armR: at(grip.X, grip.Y, elbow), legL: at(pedal.X, pedal.Y - 5, knee) };
   puppet(r, left ? whole : mirrored(whole));
 };
-
-/** What he fights with is in his right hand. Knocked to the right, that hand has let go and is busy: it goes over to the one on the bars. */
-export const OTHER: readonly Partial<Hand>[] = [{ x: -32, y: 34, flip: true }, { x: -28, y: 42, flip: true }];
 
 /** For a blow the pedals are level: he stands on both feet. Into a bend with a back like a door. */
 export const feet = (p: Pose, pose: PoseId): void => {

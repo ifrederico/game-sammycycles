@@ -3,7 +3,8 @@ import type { FxId, Look, PoseId, WeaponId } from './Contract.ts';
 /**
  * How somebody takes a blow. Every weapon has an answer of its own, and one should know which it was with the sound off and nothing but the shape to see: a shove is a
  * step to the side and a fist, a newspaper stays on the face, bread throws the front wheel up, an umbrella carries people off, a fish makes them swim, a noodle makes
- * them bounce, and whoever is hit by a balloon sits down in it and slides on.
+ * them bounce, and whoever is hit by a balloon sits down in it and slides on. But the first thing one sees is always that it has landed: the picture stands still on the
+ * blow, so whoever is struck looks struck in that very drawing, and sees stars if the thing was heavy. His joke comes after that.
  */
 export interface Reel {
   /** Seconds in which nobody steers and nobody pedals. A fall takes as long as it takes. */
@@ -40,10 +41,11 @@ export interface Gag {
   readonly falls: Reel;
 }
 
-/** What is stuck to somebody's face or goes round his head, how many pixels above the road, and how large. */
+/** What is stuck to somebody's face, how many pixels above the road, and how large. */
 type Over = readonly [what: FxId, up: number, big: number];
 const PAGE: readonly [Over, Over] = [['sheet', 78, 2.3], ['sheet', 76, 2.2]];
-const STARS: Over = ['dizzy', 104, 1];
+/** Round his head, wherever that is just then. */
+const STARS: Over = ['dizzy', 0, 1];
 
 type Sided = 'hit' | 'swing' | 'lean';
 const look = (pose: PoseId, n: number, over?: Over): Look => ({ pose, n, over: over?.[0] ?? null, up: over?.[1] ?? 0, big: over?.[2] ?? 1 });
@@ -60,6 +62,9 @@ const reel = (o: Partial<Reel>): Reel => ({ lasts: 0.3, aside: [], hops: [], fad
 
 /** Into the back of a cab. For a moment he sticks to it with both arms up, and only then he remembers how it goes on. */
 export const SPLAT: Reel = reel({ aside: [0], hops: [1.6], floats: 0.5, shows: [both(0, 'cheer', 0), both(0.12, 'cheer', 1), over(0.42)] });
+
+/** Somebody who has been knocked off slides into him: up he goes like a pin, off his bicycle at once, and higher than all the others ride. */
+export const BOWLED: Reel = reel({ aside: [1.6], hops: [4.4], shows: [away(0, 'hit', 0), both(0.07, 'wheel', 2), both(0.16, 'fall', 0), both(0.36, 'fall', 1), over(0.5)] });
 
 export const GAGS: Readonly<Record<WeaponId | 'shove', Gag>> = {
   // Only a shove: a step to the side, and a fist for it.
@@ -78,29 +83,30 @@ export const GAGS: Readonly<Record<WeaponId | 'shove', Gag>> = {
     slides: 3.6,
     falls: reel({ aside: [0.6], shows: [...flaps(0, 0.7, 0.14, 'cheer', PAGE), over(0.7)] }),
   },
-  // On the head. Up goes the front wheel, he stands still in the middle of it all, and down it comes.
+  // On the head. He sees stars, and only then the news gets to his bicycle: up goes the front wheel, he stands still in the middle of it all, and down it comes.
+  // One too many, and it goes on over: he sits down on nothing, and then on the road.
   bread: {
     kicks: 1.1,
     stops: 2.6,
-    stands: reel({ lasts: 0.95, aside: [0.6], beside: -1.5, shows: [both(0, 'wheel', 1), both(0.06, 'wheel', 2), both(0.5, 'wheel', 0), away(0.58, 'hit', 1, STARS), over(1.3)] }),
+    stands: reel({ lasts: 0.95, aside: [0.6], beside: -0.2, shows: [away(0, 'hit', 0, STARS), both(0.12, 'wheel', 0, STARS), both(0.17, 'wheel', 2, STARS), both(0.5, 'wheel', 0, STARS), away(0.58, 'hit', 1, STARS), over(1.3)] }),
     slides: 3.6,
-    falls: reel({ aside: [0.6], shows: [both(0, 'wheel', 1), both(0.06, 'wheel', 2), over(0.6)] }),
+    falls: reel({ aside: [0.6], shows: [away(0, 'hit', 0, STARS), both(0.12, 'wheel', 0, STARS), both(0.17, 'wheel', 2, STARS), both(0.4, 'fall', 0), both(0.52, 'fall', 1), both(0.66, 'fall', 2), over(0.78)] }),
   },
   // Opens, and off he sails, to the other side of the street.
   umbrella: {
     kicks: 1.8,
     stops: 0,
-    stands: reel({ lasts: 1.3, aside: [3.3], hops: [4.6], fades: 1.4, floats: 0.6, beside: 1.8, shows: [away(0, 'hit', 0), away(1.1, 'hit', 1), over(1.4)] }),
+    stands: reel({ lasts: 1.3, aside: [3.3], hops: [4.6], fades: 1.4, floats: 0.6, beside: 1.8, shows: [away(0, 'hit', 0, STARS), away(1.1, 'hit', 1, STARS), over(1.4)] }),
     slides: 4.6,
-    falls: reel({ aside: [3.6], hops: [4.2], fades: 1.4, floats: 0.62 }),
+    falls: reel({ aside: [3.6], hops: [4.2], fades: 1.4, floats: 0.62, shows: [away(0, 'hit', 0, STARS), over(0.16)] }),
   },
   // Slippery. He swims for a while: that is what `woozy` does. One too many, and he slips to one side, to the other, nearly has it, and has not.
   fish: {
     kicks: 0.8,
     stops: 0,
-    stands: reel({ lasts: 0.3, aside: [3.4], beside: 1, shows: [away(0, 'hit', 0), away(0.16, 'hit', 1), over(0.3)] }),
+    stands: reel({ lasts: 0.3, aside: [3.4], beside: 1, shows: [away(0, 'hit', 0, STARS), away(0.16, 'hit', 1, STARS), over(0.5)] }),
     slides: 5,
-    falls: reel({ aside: [4.2, -5.6, 5], hops: [1.3, 1.3, 1.3], fades: 3, shows: [away(0, 'hit', 0), back(0.22, 'hit', 0), away(0.44, 'hit', 0), over(0.66)] }),
+    falls: reel({ aside: [4.2, -5.6, 5], hops: [1.3, 1.3, 1.3], fades: 3, shows: [away(0, 'hit', 0, STARS), back(0.22, 'hit', 0, STARS), away(0.44, 'hit', 0, STARS), both(0.6, 'fall', 1), over(0.72)] }),
   },
   // Foam. Nothing hurts, everything bounces.
   noodle: {

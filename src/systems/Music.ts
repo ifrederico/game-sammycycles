@@ -111,6 +111,38 @@ export class Climb {
 }
 
 /**
+ * The tune of a row of good things. Each note is at least as high as the one before, from the first to the last, and it has to last for a while: it climbs by a plan, from
+ * `low` to `high` in `long` steps. Whoever is ahead of the plan stays where he is, if the chord has that note, and waits. Up there it stays as near to the top as the chord allows.
+ */
+export class Row {
+  private readonly low: number;
+  private readonly high: number;
+  private readonly long: number;
+  private count = 0;
+  private last = 0;
+
+  constructor(low: number, high: number, long: number) {
+    this.low = low;
+    this.high = high;
+    this.long = long;
+  }
+
+  /** It is over. The next one begins at the bottom. */
+  restart(): void {
+    this.count = 0;
+  }
+
+  next(chord: ChordSpot): number {
+    const { low, high, count } = this;
+    const plan = low + (high - low) * Math.min(1, count / (this.long - 1));
+    const m = above(chord, count === 0 ? low - 1 : this.last < plan ? this.last : this.last - 1);
+    this.count++;
+    this.last = m > high ? below(chord, high + 1) : m;
+    return this.last;
+  }
+}
+
+/**
  * How many semitones to move a ready-made jingle so that it agrees with the chord. Small moves are better: the pitch of
  * a recording changes its length as well.
  */

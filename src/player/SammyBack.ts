@@ -3,6 +3,7 @@ import type { Rows, Tone } from '../art/Figure.ts';
 import type { Ramp } from '../art/Palette.ts';
 import { Pen } from '../art/rideout/riders/Pen.ts';
 import { Rig, createPose, type Bike, type Build, type Clothes, type Pose } from '../art/rideout/riders/Rig.ts';
+import { heldAt } from '../art/rideout/riders/index.ts';
 import type { Hand, Rider } from '../rideout/Contract.ts';
 import { PIVOT, createStroke, stroke } from '../rideout/Stroke.ts';
 import { Spring, TAU, clamp, clamp01, damp, lerp, smoothstep } from '../utils/Math.ts';
@@ -52,6 +53,17 @@ type Moving<T> = { -readonly [K in keyof T]: T[K] extends readonly [number, numb
 /** Pixels the road rises in the picture on its way to the horizon, and how far behind him the camera is, in metres. */
 const UPHILL = 150;
 const CAMERA = 6;
+/** Where what he holds points in a blow, in radians against the clock with the right hand, and how far it turns for that in the time in which it changes hands by half. */
+const REST = [0.7, 0.42] as const;
+const COILS = [2.25, 1.05] as const;
+const LANDS = [0, 2.7] as const;
+const FOLLOWS = [-0.87, 0.5] as const;
+/** And held up for everybody to see. */
+const LIFTED = [1.2, 0.3] as const;
+/** Behind the line, when he has won: seconds until he has understood it, until he turns round to the others, and from one time to the next. */
+const GETS_IT = 0.2;
+const THANKS = 4.4;
+const AGAIN = 5.6;
 
 /** Sammy from behind, for the ride-out. Drawn afresh every frame, in whatever he is wearing. */
 export class SammyBack {
@@ -76,6 +88,8 @@ export class SammyBack {
   private last = 0;
   /** Seconds he has been up on the back wheel. */
   private up = 0;
+  /** And seconds since he has begun to boost. */
+  private boost = 0;
   private spin = 0;
   /** How far the wobble on the back wheel has come. Counted up, as its pace changes. */
   private wobble = 0;
@@ -86,8 +100,11 @@ export class SammyBack {
   private readonly falls = new Falls();
   /** Whether he had something in his hand when he began to swing. */
   private struck = false;
-  /** Which hand has the weapon: -1 the left one, 1 the right one, and in between it is on its way. */
+  /** Which hand has the weapon: -1 the left one, 1 the right one, and in between it is on its way. And where it points, in radians against the clock. */
   private armed = 1;
+  /** Seconds since he has won. */
+  private joy = 0;
+  private angle: number = REST[0];
   /** Radians his head goes round in a somersault. */
   private tip = 0;
   /** How far it gets in this picture. */
@@ -181,7 +198,9 @@ export class SammyBack {
     }
     this.before = r.act;
     this.pace = r.v;
+    this.joy = r.home === 1 ? this.joy + dt : 0;
     this.up = r.wheel > 0.25 && r.act !== 'fall' ? this.up + dt : 0;
+    this.boost = r.boosting ? this.boost + dt : 0;
     this.spin = (this.spin + (r.act === 'sit' ? 0 : r.v) * dt * 1.4) % (TAU * 64);
     const lean = this.bend.step(r.lean, dt);
     this.held = damp(this.held, lean, 2.2, dt);
@@ -229,11 +248,18 @@ export class SammyBack {
       p.hipX -= foot * 1.5;
     }
 
+    // He throws himself into it: for a moment he lies low over the bars, then he is up on his pedals and sprints.
+    const dives = smoothstep(0, 0.09, this.boost) * (1 - smoothstep(0.26, 0.46, this.boost));
+    p.lean += 0.42 * dives;
+    p.hipY -= 4 * dives;
+    p.hipZ -= 3 * dives;
+    p.headY -= 4 * dives;
+
     this.flies(r, dt);
     if (r.wheel > 0) this.wheelie(r, dt, time);
     if (r.act === 'swing') this.swing(r);
     else if (r.act === 'hit') this.knocked(r.side, r.at, r.weapon !== null);
-    else if (r.act === 'cheer') this.cheers(r.at, time);
+    else if (this.joy > GETS_IT) this.wins(r, time);
     else if (r.act === 'eat') {
       p.right = 1;
       [p.rx, p.ry, p.rz] = [-3, 10, 4];
@@ -427,16 +453,40 @@ export class SammyBack {
     }
   }
 
-  private cheers(at: number, time: number): void {
+  /**
+   * First of all of them. Up on the back wheel, and a fist goes up; when the wheel is down again, both of them, right in front of the sun; and then he turns round and
+   * waves to those behind him, and again. What he holds goes up with his hand. He never stands still in it, also when the bicycle does.
+   */
+  private wins(r: Rider, time: number): void {
     const { pose: p } = this;
-    const k = smoothstep(0, 0.12, at) * (1 - smoothstep(0.88, 1, at));
-    const w = Math.sin(time * 13);
-    p.right = k;
-    [p.rx, p.ry, p.rz] = [8 + w * 3, 21, -1];
-    p.shrug -= 0.2 * k;
-    p.lean += (0.15 - p.lean) * k;
-    p.turn += (1.95 - p.turn) * smoothstep(0.05, 0.25, at) * (1 - smoothstep(0.75, 0.97, at));
-    p.twist += 0.3 * k;
+    const t = this.joy - GETS_IT;
+    const k = smoothstep(0, 0.2, t);
+    const down = 1 - smoothstep(0.08, 0.5, r.wheel);
+    const waves = t < THANKS ? 0 : down * pulse((t - THANKS) % AGAIN, 0, 0.3, 2, 2.35);
+    const both = k * down * (1 - waves);
+    const beat = Math.abs(Math.sin(time * 7.2));
+    const s = this.armed < 0 ? -1 : 1;
+    // The other hand holds the bars while the wheel is up.
+    const one = [lerp(10, 9 + 5 * Math.sin(time * 9), waves), 19.5 + 4.5 * beat, -1] as const;
+    const two = [11, 19.5 + 4 * beat, -1] as const;
+    if (s > 0) {
+      [p.right, p.rx, p.ry, p.rz] = [k, ...one];
+      if (both > 0) [p.left, p.lx, p.ly, p.lz] = [both, -two[0], two[1], two[2]];
+    } else {
+      [p.left, p.lx, p.ly, p.lz] = [k, -one[0], one[1], one[2]];
+      if (both > 0) [p.right, p.rx, p.ry, p.rz] = [both, ...two];
+    }
+    if (!r.weapon) [p.openL, p.openR] = [s < 0 && waves > 0.4, s > 0 && waves > 0.4];
+    // Up out of the saddle with every beat, chest out, and his fists above his head.
+    const stands = down * (1 - clamp01(this.rest.value));
+    p.hipY += k * (3.5 * stands + 1.6 * beat * down);
+    p.lean += (-0.06 - p.lean) * k * down;
+    p.side += s * 0.1 * k * (1 - both);
+    p.shrug -= s * 0.18 * k * (1 - both);
+    p.roll += 0.05 * Math.sin(time * 3.6) * both * stands;
+    p.headY -= 1.5 * k;
+    p.turn += (s * 1.95 - p.turn) * waves;
+    p.twist += s * 0.3 * waves;
     p.mood = 'joy';
   }
 
@@ -643,7 +693,7 @@ export class SammyBack {
 
   private holds(r: Rider): void {
     const { rig, grip: g, pose: p } = this;
-    // It stays in the hand that struck last. To strike with the other one he passes it on, in front of his chest.
+    // It stays in the hand that struck last. To strike with the other one he passes it on, over the bars.
     if (r.act === 'swing') this.armed += clamp(r.side - this.armed, -this.pass, this.pass);
     else if (Math.abs(this.armed) < 1) this.armed += clamp(Math.sign(this.armed || 1) - this.armed, -this.pass, this.pass);
     const left = this.armed < 0;
@@ -651,9 +701,12 @@ export class SammyBack {
     const over = 1 - this.armed * this.armed;
     g.x = Math.round(lerp(rig.haL.X, rig.haR.X, u) - this.cx);
     g.y = Math.round(this.cy - lerp(rig.haL.Y, rig.haR.Y, u) + over * 6);
-    g.flip = left;
-    const at = r.act === 'swing' ? r.at : 0;
-    g.k = over > 0.1 || r.act !== 'swing' ? 1 : at < 0.36 ? 0 : at < 0.44 ? 2 : at < 0.66 ? 3 : at < 0.86 ? 4 : 1;
     g.behind = over > 0.1 || (left ? p.left : p.right) < 0.3;
+    // Back over the shoulder, down like a flail, past him, and up again. Over from the other hand it points there already.
+    const [to, pace] = this.joy > GETS_IT ? LIFTED : r.act !== 'swing' || r.at >= 0.86 ? REST : r.at < 0.35 ? COILS : r.at < 0.66 ? LANDS : FOLLOWS;
+    const want = (r.act === 'swing' ? r.side : this.armed) < 0 ? Math.PI - to : to;
+    // At the moment of the blow it is there, whatever came before.
+    this.angle = r.act === 'swing' && r.at >= 0.47 && r.at < 0.66 ? want : this.angle + clamp(want - this.angle, -pace * this.pass, pace * this.pass);
+    Object.assign(g, heldAt(this.angle, left));
   }
 }

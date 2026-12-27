@@ -88,6 +88,7 @@ Sammy is put together afresh on every frame, so that hands stay on the bars and 
   sails first, as long as he is, and slides out on his trousers; then he laughs and scratches the back of his helmet.
   Then he sits, blinks, shakes his head and climbs back on without a cut. The head never turns with him in between its hand-placed
   steps, both eyes stay open, and the helmet stays on. Whatever he wears, his lowest pixel is measured and set down on the road.
+  In a hole he is gone before he can lie anywhere; between the stones of a street two eyes blink in the dark until he comes up again (`peep` in `SammyArt.ts`).
   `node tools/fall.ts tools/out/over.png over 20 -25` draws a whole fall, picture by picture, without a browser.
 - **The hair** shows the speed. Three locks reach his collar while he stands, stream back when he rides and float while he falls.
 - **The eyes** never touch the rim of the helmet, the edge of the face or each other. Something dark on an edge reads as a patch.
@@ -119,11 +120,19 @@ that a, b and c are three people and not one person in three tints. Nobody turns
 places of seven metres. Each holds one thing: somebody with a beat of their own, a stall, or something parked. Only joggers and
 cyclists pass through. Pigeons and steam keep away from people, too. `tests/street.test.ts` watches over this.
 
-Nothing drives past in front of anybody, and where Sammy comes to a stop, he has the pavement to himself.
+Nothing drives past in front of anybody. Where Sammy falls, people stay: their hands go up to their heads, whoever is standing where he ends up jumps aside,
+and when he is back on his bicycle most of them cheer (`startle` in `StreetProps.ts`). Nobody is ever drawn half transparent, nobody is hit. Where the Finder comes
+to help, the place is empty before it is in the picture (`away`).
+
+**What is long bends with the road.** A tram has three short parts with bellows between them, and each part stands on its own slope (`View.tram`, `src/art/bay/town/Rails.ts`);
+the bellows open over a hilltop and close in a hollow. A cable car is short and rigid, so it only stands and runs where the road under it is straight enough
+(`View.cableCar`, `rests` in `Vehicle.ts`). Everything on wheels rests on its two axles (`stance`), and its shadow lies on the slope. `tests/around.test.ts` rides past them all.
 
 After dark, people and animals keep more of their own colours than the houses do (`LAMPLIT` in `src/world/StreetProps.ts`), and a
 thin line of light runs along the tops of their heads and shoulders (`QuadBatch.figure()`). Otherwise Chinatown would be full
 of shadows.
+
+Animals wait in a place every 56 metres at most, and half of these are empty (`STEP`, `CHANCE` in `src/world/Critters.ts`): and between two flocks of the same kind lie two places at least.
 
 **Light falls on somebody, it is not a line around somebody.** In New York the sun stands low behind the riders (`sunlit` and `touched` in `src/shaders/common.glsl`).
 The dark outline stays dark and holds the figure together. Inside it, the heads, shoulders, arms and whatever is held up get a few broken pieces of light in a lighter and
@@ -137,6 +146,8 @@ and are paler than everything else (`ALIKE` in `src/world/StreetProps.ts`). Manh
 
 A hole says one thing: over it. Green strokes on the kerb get longer towards the edge, white posts with green reflectors and tape
 lead up to it, and the last one carries a green board with an arrow (`src/art/RoadArt.ts`, put up by `src/world/RoadEdges.ts`).
+The hole itself is a street that has fallen in (`wall`, `pit` and `rubble` in `terrain.frag.glsl`): broken asphalt, sand that has run out under it, earth, two torn pipes, a
+dark side towards the light and a lit one across from it, stones on the floor. Ragged only below the kerb: at the road it is as wide as the ride says, to the pixel.
 
 ## The ten places
 
@@ -155,6 +166,16 @@ draws itself, layer by layer, with the few tools of `View.ts`. What several plac
   lanterns gets in front of it, and with `bare` no house either. Open places everybody should see (the street that falls to the bay, the
   painted ladies) stand at a fixed distance (`BlockTheme.at`) and keep the pavement in front of them empty by themselves.
 - **No shop twice in sight.** `House.shops` says which shop is on the ground floor in which coat of paint.
+- **What somebody remembers comes back late.** The street gives a house the coat that was seen longest ago, and an open plot with a story (a leaning cypress, a camper, sea lions) is in
+  `BlockTheme.seldom`: it does not return before 26 other plots have gone by. A wall may come again, but whatever has a face or tells a story is noticed the second time.
+- **Where everybody looks at houses, the houses take turns.** The Haight, the Mission and Chinatown have about forty shapes each (`haight/Neighbors.ts` and `Corners.ts`,
+  `mission/Casas.ts`, `chinatown/Neighbors.ts`) and `BlockTheme.turns`: a shape waits until most of the others have been there (`TURNS` in `Buildings.ts`), and neither a sign nor an
+  open plot comes back within 500 metres, 15 seconds of a quick ride (`SIGN_REST`). So a shape comes by about five times in 1500 metres and never twice in one picture (`tests/around.test.ts`). A new house there needs a
+  new outline, not a new color, and one idea to remember it by. If it has a word on it, the word goes into `House.shops`, and a second coat with a second word lets it come around more often.
+  Russian Hill (54 shapes: `russianhill/wooden.ts`, `stone.ts`, `gardens.ts`, `quarter.ts`), the Wharf (34: `wharf/Works.ts`) and Ocean Beach (25: `oceanbeach/Avenues.ts`) do the same.
+  By the sea, where a third of the street or more stands open (`BlockTheme.open`), the open plots come back sooner: houses in their place would close the view. What is no word but known again, a cat in a window, is in `House.shops` as well.
+- **Sand does not stand in steps.** On a hill the plots of the beach lie one below the other, and the sand of each runs down behind the next one (`slide` in `Buildings.ts`).
+- **Side walls have boards** that run towards the same vanishing point as the wall, and a dark edge under the roof. A blank side looks like cardboard.
 - **Nothing hides a shop window.** Lamps and street trees go to the corner between two houses (`StreetProps.beside`), and nobody waits
   behind a sign.
 - **Nothing pops up.** Everything comes in at the edge of the picture, or it fades in and out with its place. `tests/pops.test.ts` finds what
@@ -174,7 +195,12 @@ Between two streets the rails come out of a side street (`joined`, column `MOUTH
 The cut below the road is a cross-section of the city (`src/world/Underground.ts`, `src/art/UnderArt.ts`): cellars with somebody at
 work or asleep in them, pipes, the cable that pulls the cable cars, the subway, and further down things nobody has dug up yet, such as the
 ships of the gold rush. Every neighborhood has earth of its own. All of it stays two steps darker than the street, because Sammy is
-up there. On Russian Hill twenty different cellars go by before the first one comes again.
+up there.
+
+**Most of it is earth, so that a room is a find.** `Underground.ts` deals what a neighborhood has over rounds of 104 plots (`ROUND`), 1300 metres: every room, every wreck and every
+small thing once per round, in a new order each time, and never two rooms side by side. So nothing comes by more than twice in a minute (`tests/under.test.ts`). In between lie
+stones, seams of pebbles and, under grass, roots (`earth`), each made from the number of its plot. A new room goes into `CELLARS`; the more there are, the closer they come together.
+Those who live under grass are in `src/art/under/Burrows.ts` and `Dens.ts`.
 
 ## Moments
 
@@ -185,9 +211,33 @@ a roof or a cable in front of them.
 ## Fog
 
 Fog is more than haze (`src/world/Mist.ts`). It lies low and its lid is thin: the top of the sky and the light keep the colours of the place, or four places would become one. By day it is cool and never beige; only a low sun may keep it warm. The haze of each layer swallows the skyline first and the street last. Banks drift
-between the layers. In the valleys the fog lies like water, a little below the average height of the hills around, so that Sammy
+between the layers, at the height of their ground (`Mist.banks`). In the valleys the fog lies like water, a little below the average height of the hills around, so that Sammy
 dives into it and comes out on the other side. Most of it lies behind the people and none of it in front of a hole. At night
 the lights of the city hang in it.
+
+The fog in the strait is a sea of its own (`src/art/bay/goldengate/fog.ts`): flat banks with long swells and torn ends, small and close together far away, large
+near us, with thin veils between them. Never round puffs: they look like cotton wool with straight sides.
+
+## The lamps of the Bay Bridge
+
+They hang in rows below the main cable, on strings (`lights` in `src/world/bay/BayBridge.ts`), and every second string is warmer and dimmer: one reads the cable first, then the strings, then
+what moves across them. A bright lamp is a stroke on its string. White squares, or single lamps on their way down, are snow.
+
+## Water
+
+`water.frag.glsl` paints the bay, the ocean and the lakes. Every row has a pace and a size of its own, by its distance: that is what makes it lie flat. The waves of two
+lengths drift against each other; crests catch the light, hollows lose it. The glitter keeps to the path under the sun or the moon, close together at the
+horizon and in single strokes near us. At night the lights of the city stand in it as long broken strokes. Towers stand in it on a foot with foam around it, and with
+their broken picture under them (`src/world/bay/Piers.ts`, `src/art/bay/Piers.ts`), which the fog covers like everything else down there.
+By day only broken edges show that water moves: what it mirrors is torn more, and a thin thing like the deck of a bridge is hardly more than a tint in it. Where the painted sky
+has a strait of its own (`STRAIT` in `World.ts`), the mirror begins at the foot of the far shore, and the breeze ends in cat's paws instead of a line.
+In the lake of the park the stone bridge closes to a ring (`mirror` in `Park.ts`). A wave of the ocean changes on its way in: white tips, a lip that runs along it from both sides
+until one green shoulder is left, a white roll, and lace behind it (`PEEL` in `oceanbeach/Shore.ts`).
+
+## Trees
+
+Every tree along the road but the stiff redwood moves (`src/world/Sway.ts`; its name has to match `TREE` in `StreetProps.ts`, or `LEAFY` in `Buildings.ts` if it stands on a plot between the houses): with the breeze, with the slipstream of whoever passes, each
+with a stiffness and a beat of its own. A list of trees in a `Dressing` is planted in turns, so that nobody stands beside its twin; two are too few for a whole street.
 
 ## Adding sprites
 
@@ -212,6 +262,8 @@ export const drawStreet = (atlas: Atlas): void => {
 - New York on the title (`src/ui/AvenueArt.ts`) is an empty street of the same size, and five riders who are drawings of their own. `parts` in `src/game/GameModes.ts` says who comes along into which window, and where he
   rides: fewer in a narrow one, but nobody is ever cut. They are painted small, with lines of one pixel (`Fine`), not made smaller, and every face is set by hand.
 - What Sammy holds in a ride-out hangs behind glass in the corner, drawn for that place (`src/ui/ArmArt.ts`). Pixels of the interface are never drawn at double size: beside the others they look like bricks.
+- The faces of the crew on the card and on the board (`src/ui/FaceArt.ts`) are not drawn a second time: they are cut out of the riders' own drawings, turned round to us and grinning, on enamel in a color of
+  their own. Change somebody's head and the portrait changes with it.
 - Randomness must be deterministic: `new Rng(seed)` from `src/utils/Random.ts`. Never `Math.random`.
 - Code style: strict TypeScript, no enums, `.ts` extensions in imports, `import type` for types, no unused variables.
 

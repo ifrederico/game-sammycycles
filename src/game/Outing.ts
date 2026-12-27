@@ -6,11 +6,12 @@ import type { Particles } from '../rendering/Particles.ts';
 import type { Renderer } from '../rendering/Renderer.ts';
 import { weaponSprite, type Happening } from '../rideout/Contract.ts';
 import { RideOut, WAITS, idle, type Hands } from '../rideout/RideOut.ts';
+import { spared } from '../rideout/view/Movers.ts';
 import { StreetView } from '../rideout/view/StreetView.ts';
 import type { Audio } from '../systems/Audio.ts';
 import type { Input } from '../systems/Input.ts';
 import type { Evenings } from '../systems/Storage.ts';
-import { RideOutHud } from '../ui/RideOutHud.ts';
+import { RideOutHud, whoGoesOn } from '../ui/RideOutHud.ts';
 import type { Ui } from '../ui/Ui.ts';
 
 /** Milliseconds of every picture that go into painting the sheet: at least and at most while somebody looks at something else, and while somebody waits for it. */
@@ -24,6 +25,8 @@ const STAYS = 0.6;
 /** Seconds the picture stands still when a blow lands, and when it was one too many: that gives it weight. The first of its pictures still moves. */
 const LANDS = 0.06;
 const TOPPLES = 0.08;
+/** And when he has run into a car: no blow of the ride is harder. */
+const CRASHES = 0.1;
 /** Pixels from his back wheel to the top of his helmet, at most: up on that wheel. */
 const TALL = 118;
 
@@ -149,8 +152,7 @@ export class Outing {
     host.renderer.useSheet(this.atlas);
     host.input.street = true;
     host.input.letGo();
-    const { needs } = ride.evening;
-    host.announce(`Ride out, evening ${n}. Harlem, twelve riders, a red light. ${needs > 1 ? `The first ${needs} go on.` : 'Only the first goes on.'}`);
+    host.announce(`Ride out, evening ${n}. Harlem, twelve riders, a red light. ${whoGoesOn(ride.evening).toLowerCase()}.`);
   }
 
   /** The result is up and leaves this share of the picture free, above it or to its left. The street moves there. */
@@ -161,6 +163,7 @@ export class Outing {
   end(): void {
     if (!this.ride) return;
     this.ride = null;
+    this.host.renderer.sammy.size = 1;
     this.host.renderer.useSheet(null);
     this.host.input.street = false;
   }
@@ -172,10 +175,12 @@ export class Outing {
     host.audio.rideOut(h, ride!);
     if (h.kind === 'hit' && (h.by === 'sammy' || h.who === 'sammy')) {
       host.buzz(h.who === 'sammy' ? 26 : 12);
-      // A balloon bursts far ahead: nobody feels that in his arm.
-      if (h.weapon !== 'balloon') host.stop(ride!.riders.find((b) => b.id === h.who)!.down ? TOPPLES : LANDS);
-    } else if (h.kind === 'bump' && h.who === 'sammy') host.buzz(34);
-    else if (h.kind === 'land') host.buzz(14);
+      // A balloon bursts far ahead: nobody feels that in his arm. Unless it is right beside him.
+      if (h.weapon !== 'balloon' || Math.abs(h.z - ride!.sammy.z) < 3) host.stop(ride!.riders.find((b) => b.id === h.who)!.down ? TOPPLES : LANDS);
+    } else if (h.kind === 'bump' && h.who === 'sammy') {
+      host.buzz(34);
+      host.stop(h.crash ? CRASHES : LANDS);
+    } else if (h.kind === 'land') host.buzz(14);
     else if (h.kind === 'block') host.buzz(12, 40, 12, 40, 24);
   }
 
@@ -203,10 +208,10 @@ export class Outing {
     ride.behind();
     ride.frame = view.half;
     const { sammy: at } = renderer;
-    at.x = view.sammyAt.x - back.cx;
-    at.y = view.sammyAt.y - back.cy;
-    const { safe, down } = ride.sammy;
-    at.on = safe > 0 && !down && Math.floor(time * 14) % 2 === 0 ? 0.6 : 1;
+    at.x = view.sammyAt.x - back.cx * view.size;
+    at.y = view.sammyAt.y - back.cy * view.size;
+    at.size = view.size;
+    at.on = spared(ride.sammy);
     at.echo = 0;
     renderer.sammyTexture.needsUpdate = true;
   }

@@ -37,7 +37,7 @@ shot low "
   await shot('-');
 " --w=1280 --h=720 &
 shot gate "old(); begin(1, 5); ride(6); until(() => g.session.bike.mode === 'air' && g.session.bike.airTime > 0.5, 40); await shot('-');" --w=1280 --h=720 &
-shot night "old(); begin(7, 21); until(() => g.session.scoring.multiplier >= 3 && g.session.bike.mode === 'air' && g.session.bike.airTime > 0.35, 60); await shot('-');" --w=1280 --h=720 &
+shot night "old(); begin(7, 22); until(() => g.session.bike.cx > 240 && g.session.bike.mode === 'air' && g.session.bike.airTime > 0.35, 60); await shot('-');" --w=1280 --h=720 &
 shot bridge "old(); begin(8, 5); ride(6); until(() => g.session.bike.mode === 'air' && g.session.bike.airTime > 0.5, 40); await shot('-');" --w=1280 --h=720 &
 wait
 shot over "
@@ -65,15 +65,19 @@ shot look "
   old(); begin(0, 11); ride(9);
   for (const m of [1, 2, 3, 4]) { g.renderer.mode = m; g.world.neonNight = m === 2 ? 1 : 0; ride(0.05); await shot(String(m)); }
 " --w=640 --h=360 &
-# The ride out with a pilot on the bicycle: on one wheel with the crew between the lights, and with the whole block on the way to the river.
+# The ride out with a pilot on the bicycle: on one wheel with the crew in the first streets, and first at the river.
 shot out "
   old();
-  const { GOOD, RidePilot } = await import('/src/rideout/Pilot.ts');
-  for (const [name, street, seed, from, many] of [['crew', 8, 5, 1000, 4], ['river', 5, 9, 60, 5]]) {
+  const { PERFECT, RidePilot } = await import('/src/rideout/Pilot.ts');
+  for (const [name, street] of [['crew', 2], ['river', 8]]) {
     while (!g.outing.prepare(true)) await wait(0);
-    g.outing.street = street; g.rideOut(); g.advance(0.3); g.outing.pilot = new RidePilot(GOOD, seed);
-    const up = () => { const { sammy, rivals } = g.tour; return sammy.wheel > 0.5 ? rivals.filter((r) => r.wheel > 0.35 && r.z - sammy.z > -0.5 && r.z - sammy.z < 16).length : 0; };
-    for (let i = 0; i < 150 * 60 && (g.tour.sammy.z < from || up() < many); i++) g.advance(1 / 60);
+    g.store.data.evening = { open: 6, best: 0 };
+    g.outing.street = street; g.rideOut(); g.advance(0.3); g.outing.pilot = new RidePilot(PERFECT, street);
+    const { sammy, rivals } = g.tour;
+    const up = () => (sammy.wheel > 0.5 ? rivals.filter((r) => r.wheel > 0.35 && r.z - sammy.z > -0.5 && r.z - sammy.z < 16).length : 0);
+    const there = () => (name === 'crew' ? sammy.z > 150 && up() > 1 : g.tour.phase === 'home');
+    for (let i = 0; i < 150 * 60 && !there(); i++) g.advance(1 / 60);
+    if (name === 'river') g.advance(3.2);
     await shot(name);
     g.toTitle(); g.advance(1);
   }

@@ -3,13 +3,30 @@ import { PPM } from '../../game/GameConfig.ts';
 import type { QuadBatch } from '../../rendering/QuadBatch.ts';
 import type { Atmosphere } from '../../rendering/Lighting.ts';
 import { PARALLAX, type Layer, type Renderer } from '../../rendering/Renderer.ts';
-import { clamp } from '../../utils/Math.ts';
+import { clamp, lerp } from '../../utils/Math.ts';
 import { hash2 } from '../../utils/Random.ts';
 import { stageBehind } from '../Buildings.ts';
 import { LAP } from '../Stages.ts';
 import type { Leg, Track } from '../Track.ts';
 import { Spots } from '../../systems/StreetSound.ts';
-import { drawVehicle } from '../Vehicle.ts';
+import { drawVehicle, rests, stance } from '../Vehicle.ts';
+
+/** Pixels above the riding line where the rails lie, behind the pavement. */
+const RAIL = 21;
+/** From the middle of one part of a streetcar to the next, and folds in the bellows between them. */
+const JOINT = 56;
+const FOLDS = 6;
+/** Pixels to both sides in which something that drives looks for its stretch of road, how much of it is enough, and seconds that it takes to stop. */
+const SEEK = 540;
+const ROOM = 420;
+const HALT = 2.4;
+
+/** The stretch that somebody drives along, and since when. NaN: not yet, or never. */
+interface Run {
+  from: number;
+  to: number;
+  since: number;
+}
 
 /** A stretch of the street, in pixels, where no tree, stall or passer-by stands. `bare`: no houses either. */
 export interface Plot {
@@ -51,11 +68,13 @@ export class View {
   /** Stretches of the street that a sight has to itself, from a little behind Sammy to as far ahead as the places look. */
   readonly plots: Plot[] = [];
   private readonly known = new Map<string, number>();
+  private readonly runs = new Map<number, Run>();
 
   /** A new ride: everything finds its place anew. */
   reset(): void {
     this.plots.length = 0;
     this.known.clear();
+    this.runs.clear();
   }
 
   /** Works out once per ride where something stands. Asked again later, the answer could be another one, because the road behind Sammy is forgotten. */
@@ -156,26 +175,113 @@ export class View {
     this.b.sprite(s, px, this.Y(up), flip);
   }
 
-  /** How firmly somebody stands at a world pixel: 1, less and less towards a hole in the road, 0 above it. Whatever drives fades with it, or it would be gone from one picture to the next. */
-  firm(x: number): number {
-    const { ground } = this.track;
-    let n = 0;
-    while (n < 8 && !ground.isGap((x - n * 6) / PPM) && !ground.isGap((x + n * 6) / PPM)) n++;
-    return n / 8;
+  /**
+   * Where something that drives here is by now, in pixels of the street, or NaN if there is no room for it. It looks for a stretch of road near `want` that
+   * has no hole in it and suits its length (`rests`), sets out as it comes into the picture, `pace` pixels a second to the right or with a minus to the left, and
+   * rolls to a halt before the stretch ends.
+   */
+  drive(want: number, pace: number, half: number, axle: number, slack: number): number {
+    let run = this.runs.get(want);
+    if (!run) {
+      if (this.track.ground.x1 * PPM < want + SEEK + half) return NaN;
+      this.runs.set(want, (run = this.stretch(want, pace, half, axle, slack)));
+    }
+    if (Number.isNaN(run.from)) return NaN;
+    if (Number.isNaN(run.since)) {
+      const px = this.X(run.from);
+      if (px - half > this.r.viewW + 40) return run.from;
+      run.since = this.time;
+    }
+    const speed = Math.abs(pace);
+    const long = Math.abs(run.to - run.from);
+    const slow = Math.min(HALT, long / speed);
+    const t = Math.max(0, this.time - run.since);
+    const u = clamp(t - long / speed + slow / 2, 0, slow);
+    return run.from + Math.sign(pace) * (Math.min(t, long / speed - slow / 2) * speed + speed * (u - (u * u) / (2 * slow)));
   }
 
-  /** A vehicle, driving behind the pavement at a pixel of the street and leaning with the hill. A little paler than Sammy's own things, so that nobody waits to bounce off it. */
-  vehicle(name: string, x: number, driving = true, lift = 21): void {
+  private stretch(want: number, pace: number, half: number, axle: number, slack: number): Run {
+    const { ground } = this.track;
+    const row = (x: number): number => ground.y(x / PPM) * PPM;
+    const fits = (x: number): boolean => {
+      for (let d = -half; d <= half; d += 10) if (ground.isGap((x + d) / PPM)) return false;
+      return rests(row, x, axle, half, slack);
+    };
+    // Clear of the borders: there the rails turn into a side street.
+    const first = Math.max(want - SEEK, (this.leg.x0 + 16) * PPM + half, ground.x0 * PPM + half);
+    const last = Math.min(want + SEEK, (this.leg.plan - 28) * PPM - half);
+    const best = { from: NaN, to: NaN, since: NaN };
+    let most = 60;
+    let a = NaN;
+    for (let x = first; x <= last + 8; x += 8) {
+      const ok = x <= last && fits(x);
+      if (ok && Number.isNaN(a)) a = x;
+      if (ok || Number.isNaN(a)) continue;
+      const z = x - 8;
+      // Long enough is long enough. After that the nearest one is the best.
+      const worth = Math.min(z - a, ROOM) - Math.abs(clamp(want, a, z) - want) * 0.2;
+      if (worth > most) {
+        most = worth;
+        // As near to where it was wanted as the way still to go allows.
+        const from = pace > 0 ? Math.min(Math.max(want, a), Math.max(a, z - ROOM)) : Math.max(Math.min(want, z), Math.min(z, a + ROOM));
+        [best.from, best.to] = [Math.round(from), pace > 0 ? z : a];
+      }
+      a = NaN;
+    }
+    return best;
+  }
+
+  /** A cable car, behind the pavement: a rigid thing, which only ever drives where the road is straight. A little paler than Sammy's own things, so that nobody waits to bounce off it. */
+  cableCar(want: number, pace: number): number {
+    const name = pace > 0 ? 'cable-car' : 'cable-car-left';
+    const half = this.s(name).w / 2;
+    const x = this.drive(want, pace, half, half * 0.62, 2.4);
     const px = this.X(x);
-    if (px < -120 || px > this.r.viewW + 120) return;
-    const there = this.firm(x);
-    if (!there) return;
-    if (name.startsWith('cable-car')) this.hear('cable', x, 9, 1);
-    else if (name.startsWith('streetcar')) this.hear('tram', x, 11, 2);
-    // It stands on two axles: over the top of a hill the slope in its middle would lift both of them off the road.
-    const half = this.s(name).w * 0.32;
-    const [a, z] = [this.road(x - half, lift), this.road(x + half, lift)];
-    drawVehicle(this.r, this.atlas, name, px, Math.round((a + z) / 2), this.fog + 0.12, 0, Math.atan((a - z) / (2 * half)), driving ? Math.floor(this.time * 14) % 2 : 0, there);
+    if (!(px > -half - 10 && px < this.r.viewW + half + 10)) return NaN;
+    this.hear('cable', x, 9, 1);
+    const { y, slope } = stance((q) => this.road(q, RAIL), x, half * 0.62);
+    drawVehicle(this.r, this.atlas, name, px, y, this.fog + 0.12, 0, slope);
+    return x;
+  }
+
+  /** A streetcar in three jointed parts, each on its own slope, with bellows between them that open over a hilltop and close in a valley. */
+  tram(coat: string, want: number, pace: number): void {
+    const way = Math.sign(pace);
+    // Over a sharp hump the bellows would stand open like a fan.
+    const x = this.drive(want, pace, JOINT * 1.5, JOINT, 12);
+    if (Number.isNaN(x) || this.X(x) < -JOINT * 2 || this.X(x) > this.r.viewW + JOINT * 2) return;
+    this.hear('tram', x, 11, 2);
+    const row = (q: number): number => this.road(q, RAIL);
+    // The parts are as far apart along the road as they are on level ground: on a steep one that is less across the picture.
+    const beside = (dir: number): number => {
+      let d = JOINT;
+      for (let i = 0; i < 3; i++) d = JOINT / Math.hypot(1, (row(x + dir * d) - row(x)) / d);
+      return x + dir * d;
+    };
+    const { b } = this;
+    const parts = [beside(way), x, beside(-way)].map((q) => {
+      const { y, slope } = stance(row, q, 11);
+      return { px: Math.round(this.X(q)), y, slope, c: Math.cos(slope), n: Math.sin(slope) };
+    });
+    const at = ({ px, y, c, n }: (typeof parts)[number], along: number, up: number): [number, number] => [px + along * c - up * n, y - along * n - up * c];
+    b.pen().fog(this.fog + 0.12);
+    for (const i of [0, 1]) {
+      const [l, r] = way > 0 ? [parts[i + 1]!, parts[i]!] : [parts[i]!, parts[i + 1]!];
+      // One edge is that of the left part, the other that of the right one. The folds share out what lies between them.
+      const [tl, tr, br, bl] = [at(l, 22, 37), at(r, -22, 37), at(r, -22, 7), at(l, 22, 7)];
+      for (let k = 0; k < FOLDS; k++) {
+        const [u, w] = [k / FOLDS, (k + 1) / FOLDS];
+        b.ink(k % 2 ? 0x56648a : 0x2b3452);
+        b.quad(lerp(tl[0], tr[0], u), lerp(tl[1], tr[1], u), lerp(tl[0], tr[0], w), lerp(tl[1], tr[1], w), lerp(bl[0], br[0], w), lerp(bl[1], br[1], w), lerp(bl[0], br[0], u), lerp(bl[1], br[1], u));
+      }
+      b.ink(0x141a30);
+      b.line(tl[0], tl[1], tr[0], tr[1]);
+      b.line(bl[0], bl[1], br[0], br[1]);
+    }
+    for (const i of [2, 1, 0]) {
+      const p = parts[i]!;
+      drawVehicle(this.r, this.atlas, `tram-${coat}-${i}${way < 0 ? '-left' : ''}`, p.px, p.y, this.fog + 0.12, 0, p.slope);
+    }
   }
 
   /** One sprite on the pavement at a pixel of the street, `lift` pixels behind the edge of the road. 8 is the kerb, 24 the wall. */

@@ -61,6 +61,8 @@ export interface RideSetup {
   auto: boolean;
   /** Personal best to plant a flag at, in metres. */
   best: number;
+  /** Metres to the helmet he lost at the end of his last ride. Missing or 0 if none is waiting. */
+  lost?: number;
 }
 
 export const dayKey = (d = new Date()): string =>

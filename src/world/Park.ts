@@ -219,7 +219,7 @@ export class Park {
     let flat = y;
     for (const s of this.sights) flat = lerp(flat, LEVEL[i]!, smoothstep(s.half + 70, s.half, Math.abs(wx - s.wx)));
     // The first lawn is the far shore. The others end in the water.
-    return i === 0 ? lerp(flat, 3 + Math.sin(wx * 0.031 + a) * 2.4, smoothstep(0, 0.2, lake)) : flat - 190 * smoothstep(0.01, 0.16 + i * 0.05, lake);
+    return i === 0 ? lerp(flat, 3 + Math.sin(wx * 0.031 + a) * 2.4, smoothstep(0, 0.2, lake)) : flat - 190 * smoothstep(0.01, 0.3 + i * 0.07, lake);
   }
 
   /** Row of the water's edge below the far shore: flat across the middle, closing in at both ends. */
@@ -284,19 +284,24 @@ export class Park {
       }
       b.pen().fog(haze);
       if (i > 0) b.above();
-      for (let wx = lo; wx < hi; wx += 4) {
+      // The bank of the lake is steep, and drawn in finer steps.
+      const wide = (wx: number): number => (i > 0 && this.inLake((wx & ~3) + 4) > 0 ? 2 : 4);
+      for (let wx = lo, w = 4; wx < hi; wx += w) {
+        w = wide(wx);
         const y = top(i, wx + 2);
         if (y > r.viewH + 4) continue;
         const x = l.X(wx);
         const bottom = i === 0 && this.inLake(wx + 2) > 0 ? Math.max(y + 5, zero + Math.round(this.edge(wx + 2))) : r.viewH + 4;
         if (bottom <= y) continue;
-        b.ink(crest).rect(x, y, 4, 2);
-        b.ink(body).rect(x, y + 2, 4, bottom - y - 2);
+        // Where the bank falls to the lake, the light runs down along its edge.
+        const brow = clamp(top(i, wx + 2 - w) - y, 2, 9);
+        b.ink(crest).rect(x, y, w, brow);
+        b.ink(body).rect(x, y + brow, w, bottom - y - brow);
         // Lower down the slope the grass turns away from the sun.
         const low = y + 24 + Math.round(Math.sin(wx * 0.043 + i) * 4) + ((wx >> 2) & 1) * 2;
-        if (bottom > low) b.ink(shade).rect(x, low, 4, bottom - low);
+        if (bottom > low) b.ink(shade).rect(x, low, w, bottom - low);
         // Mown stripes and a darker foot give the grass a surface.
-        if (i > 0) b.ink(mix(body, LEAVES.oak[2], 0.45), 0.5).rect(x, y + 12 + ((wx >> 2) & 1), 4, 3);
+        if (i > 0) b.ink(mix(body, LEAVES.oak[2], 0.45), 0.5).rect(x, y + 12 + ((wx >> 2) & 1), w, 3);
         if (bottom < r.viewH) {
           b.ink(mix(body, C.navy, 0.4)).rect(x, bottom - 1, 4, 1);
           // The trees on the bank, upside down in the water.
@@ -453,6 +458,9 @@ export class Park {
         return [Math.sin(t) * span, Math.cos(t) < 0];
       };
       b.pen().fog(air.fog[2]! * 0.55).seed(3).above().outdoors();
+      // First of all what the water shows of them: the arch of the bridge closes to a ring in it.
+      this.mirror(r, 'park-bridge', c + 172, row + 22, time);
+      this.mirror(r, 'pk-pavilion', c - 226, row + 18, time);
       // The island with its waterfall, and the stone bridge that leads over to it.
       this.put(r, 'pk-mid-1', c - 44, row - 34);
       this.put(r, 'pk-mid-0', c + 36, row - 38, true);
@@ -462,7 +470,7 @@ export class Park {
       this.put(r, 'pk-pavilion', c - 226, row + 18);
       this.put(r, 'reeds', c - 116, row + 28);
       this.put(r, 'reeds', c + 262, row + 32, true);
-      // A dark line where stone meets water, and all of it upside down.
+      // A dark line where stone meets water.
       this.ripple(r, c - 226, row + 18, 90, time);
       this.ripple(r, c, row + 24, 196, time);
       this.ripple(r, c + 172, row + 22, 150, time);
@@ -481,6 +489,20 @@ export class Park {
         this.put(r, `duck-${Math.floor(time * 2 + i * 2.7) % 8}`, c + 196 + dx, row + 46 + (i & 1) * 3, df);
       }
     }
+  }
+
+  /** Something on the bank upside down in the water, in lines that sway the more the closer they are to us. */
+  private mirror(r: Renderer, name: string, wx: number, row: number, time: number): void {
+    const s = this.atlas.get(name);
+    const x = r.layers.mid.X(Math.round(wx)) - s.ax;
+    if (x < -s.w || x > r.viewW) return;
+    const b = r.batch;
+    const lines = s.ay >> 1;
+    for (let i = 0; i < lines; i++) {
+      const sway = Math.round(Math.sin(time * 1.3 + i * 0.9) * (0.4 + i * 0.05) + Math.sin(time * 0.7 - i * 2.3) * 0.7);
+      b.alpha(0.5 * (1 - (0.8 * i) / lines)).part(s, x + sway, Math.round(row) + 1 + i * 2, 0, s.ay - 2 - i * 2, s.w, 2);
+    }
+    b.alpha(1);
   }
 
   /** Broken lines under something that floats. */

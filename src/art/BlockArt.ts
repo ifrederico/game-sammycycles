@@ -31,12 +31,16 @@ export interface BlockTheme {
   styles: readonly string[];
   shops: readonly string[];
   lots: readonly string[];
+  /** Those that anybody would know again: they stay away for a long time once they have been seen. */
+  seldom?: readonly string[];
   roofs: readonly string[];
   /** Storeys over the shops, where the street does not leave that to the kind of house. */
   floors?: readonly [least: number, most: number];
   /** Whole houses, and how many of all houses are whole ones. */
   houses?: readonly string[];
   whole?: number;
+  /** Every shape of house waits until most of the others have been there, and a shop sign until it is forgotten. For streets with thirty shapes and more. */
+  turns?: true;
   /** Chance of a gap between two houses, and of a lot instead of a house. */
   gaps?: number;
   open?: number;

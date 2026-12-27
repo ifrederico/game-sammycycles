@@ -9,7 +9,8 @@ import { LINE_COLORS } from '../world/Neighborhoods.ts';
 import { STAGES, TOUR } from '../world/Stages.ts';
 import { Menu, THUMB, press, rollIn, sidePlate, type Box, type Row } from './Menu.ts';
 import { TIMING, brake, pullIn } from './Motion.ts';
-import { whoGoesOn } from './RideOutHud.ts';
+import { gestures, whoGoesOn } from './RideOutHud.ts';
+import { MOVES } from '../rideout/Light.ts';
 import type { Shell, Trying } from './Screen.ts';
 import { KEYS, howTo } from './Advice.ts';
 import { lamp } from './Glass.ts';
@@ -120,7 +121,7 @@ export class PauseMenu extends Menu {
     this.paint(ui, rollIn(ui, box, this.age));
     if (!this.shell.tour) return;
     // How to ride out, under his wheels as at the start.
-    ui.wrap(THUMBS, ui.w - 40).forEach((s, i) => ui.small(s, ui.w / 2, Math.round(ui.h * 0.84) + i * 9, C.paper, 1));
+    gestures(ui, MOVES);
   }
 
   /** Between the numbers of the ride and him, and when he flies too high for that, under him, beside a button of the page around the game. */
@@ -194,7 +195,7 @@ export class PauseMenu extends Menu {
     const { stage, cycle, setup } = this.shell.session;
     this.keys.forEach((k, i) => ui.fine(k, box.x + box.w / 2, box.y + box.h - this.foot + i * 8, DIM, 1));
     // The ten stops are in San Francisco.
-    if (this.shell.tour) ui.wrap(ui.touch ? THUMBS : `EVENING ${this.shell.tour.evening.n} · ${whoGoesOn(this.shell.tour.evening.needs)}`, box.w - 20).forEach((s, i, all) => ui.fine(s, box.x + box.w / 2, box.y + box.h - 5 - (all.length - i) * 8, C.mint, 1));
+    if (this.shell.tour) ui.wrap(ui.touch ? THUMBS : `EVENING ${this.shell.tour.evening.n} · ${whoGoesOn(this.shell.tour.evening)}`, box.w - 20).forEach((s, i, all) => ui.fine(s, box.x + box.w / 2, box.y + box.h - 5 - (all.length - i) * 8, C.mint, 1));
     else if (this.map) routeMap(ui, box.x + 12, box.y + box.h - 18, box.w - 24, stage, cycle, setup.stage);
   }
 }
@@ -581,7 +582,7 @@ export class Album extends Menu {
       ['LONGEST RIDE', `${grouped(p.distance)} M`], ['BEST SCORE', grouped(p.score)],
       ['TOP SPEED', pace(p.maxSpeed)], ['AVERAGE SPEED', pace(t.seconds > 1 ? t.distance / t.seconds : 0)],
       ['LONGEST JUMP', `${Math.floor(p.longestJump)} M`], ['TIME IN THE AIR', `${Math.floor(air / 60)}:${String(air % 60).padStart(2, '0')}`],
-      ['PERFECT LANDINGS', grouped(t.perfects)], ['LONGEST COMBO', grouped(p.bestStreak)],
+      ['PERFECT LANDINGS', grouped(t.perfects)], ['MOST IN A ROW', grouped(p.bestStreak)],
       ['LONGEST WHEELIE', `${Math.floor(p.longestWheelie)} M`], ['ON THE FRONT WHEEL', `${Math.floor(p.longestNose)} M`],
       ['FLIPS', grouped(t.flips)], ['TOTAL ON ONE WHEEL', `${grouped(t.wheelie + t.nose)} M`],
       ['STARS', grouped(t.stars)],
@@ -604,7 +605,7 @@ export class Album extends Menu {
     });
   }
 
-  private goals(ui: Ui, box: Box, done: Readonly<Record<string, number>>): void {
+  private goals(ui: Ui, box: Box, won: Readonly<Record<string, number>>): void {
     const from = (this.page - 2) * this.perPage;
     const step = Math.min(22, Math.floor((box.h - 44) / this.perPage));
     const { settings } = this.shell.store.data;
@@ -613,18 +614,21 @@ export class Album extends Menu {
       if (late < 0 && !ui.still) return;
       const x = box.x + (ui.still ? 0 : Math.round((1 - brake(late, TIMING.rowIn)) * 20));
       const y = box.y + 28 + i * step;
-      const ok = g.id in done;
-      ui.rect(x + 9, y, 9, 9, ok ? C.taxi : EDGE);
-      ui.rect(x + 10, y + 1, 7, 7, ok ? C.taxi : 0x141c36);
-      if (ok) ui.type('*', x + 11, y + 1, INK);
-      ui.type(g.name, x + 23, y - 1, ok ? C.paper : 0xb4bdd8);
-      const p = ok ? null : this.shell.progress.progress(g);
-      const far = p && p.share > 0 && g.unit !== '%' ? p.words : '';
-      const line = (room: number): string => (ok ? deed(g, settings.mph) : howTo(g, ui.touch, room, settings.mph));
+      // The trophy is his with the first step. The line below it always says what comes next.
+      const { done, now } = this.shell.progress.step(g);
+      const all = now.id in won;
+      ui.rect(x + 9, y, 9, 9, done ? C.taxi : EDGE);
+      ui.rect(x + 10, y + 1, 7, 7, done ? C.taxi : 0x141c36);
+      if (done) ui.type('*', x + 11, y + 1, INK);
+      const name = x + 23 + ui.type(g.name, x + 23, y - 1, done ? C.paper : 0xb4bdd8);
+      if (g.more) for (let k = 0; k <= g.more.length; k++) ui.rect(name + 5 + k * 5, y + 1, 4, 4, k < done ? C.taxi : EDGE);
+      const p = all ? null : this.shell.progress.progress(now);
+      const far = p && p.share > 0 && now.unit !== '%' ? p.words : '';
+      const line = (room: number): string => (all ? deed(now, settings.mph) : howTo(now, ui.touch, room, settings.mph));
       // Whoever has come some of the way wants to see how far. For that, what to do can be said more briefly.
       const rest = box.w - 38 - textWidth(TINY, far);
       const both = far !== '' && textWidth(TINY, line(rest)) <= rest;
-      const end = x + 23 + ui.fine(line(both ? rest : box.w - 30), x + 23, y + 8, ok ? C.mint : DIM);
+      const end = x + 23 + ui.fine(line(both ? rest : box.w - 30), x + 23, y + 8, all ? C.mint : DIM);
       if (both && end + 4 < box.x + box.w - 10 - textWidth(TINY, far)) ui.fine(far, box.x + box.w - 10, y + 8, 0xb4bdd8, 2);
     });
   }

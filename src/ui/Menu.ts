@@ -50,7 +50,7 @@ const QUIET = 0x6b79a3;
 /** Where the first row begins. */
 const HEAD = 25;
 /** What lies under a finger. */
-const HELD = 0x4a5f9e;
+export const HELD = 0x4a5f9e;
 
 /** A row or a button with a finger on it. */
 export const press = (ui: Ui, x: number, y: number, w: number, h: number): void => {

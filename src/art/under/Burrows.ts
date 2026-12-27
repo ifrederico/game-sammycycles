@@ -6,17 +6,17 @@ import { DARK, LAMP, board, room, type Draw, type Shell } from './Kit.ts';
 const W = 96;
 const H = 46;
 const F = H - 5;
-type Key = Readonly<Record<string, number>>;
+export type Key = Readonly<Record<string, number>>;
 
-const fur = (c: number, extra: Key = {}): Key => {
+export const fur = (c: number, extra: Key = {}): Key => {
   const r = ramp(c);
   return { d: r[0], b: r[1], B: r[2], L: r[3], K: DARK, W: C.paper, w: mix(C.paper, r[1], 0.35), n: 0x2a2030, p: 0xe39a9a, ...extra };
 };
 
-const earth = (light: Shell['light'], extra: Partial<Shell> = {}): Shell => ({ w: W, h: H, wall: 0x40293a, floor: 0x7a4a40, rim: 'rock', tint: R.brown, light, ...extra });
+export const earth = (light: Shell['light'], extra: Partial<Shell> = {}): Shell => ({ w: W, h: H, wall: 0x40293a, floor: 0x7a4a40, rim: 'rock', tint: R.brown, light, ...extra });
 
 /** Roots come through the ceiling and end in nothing. */
-const roots = (b: Bitmap, at: readonly (readonly [number, number])[]): void => {
+export const roots = (b: Bitmap, at: readonly (readonly [number, number])[]): void => {
   for (const [x, l] of at) for (let k = 0; k < l; k++) {
     b.px(x + Math.round(Math.sin(k * 0.6 + x) * 1.2), 3 + k, k < l - 2 ? R.wood[1] : R.wood[0]);
     if (k < l / 2) b.px(x + 1 + Math.round(Math.sin(k * 0.6 + x) * 1.2), 3 + k, R.wood[0]);
@@ -24,7 +24,7 @@ const roots = (b: Bitmap, at: readonly (readonly [number, number])[]): void => {
 };
 
 /** Fireflies in a jar do for a lamp. */
-const jar = (b: Bitmap, x: number, y: number, f: number): void => {
+export const jar = (b: Bitmap, x: number, y: number, f: number): void => {
   b.rect(x, y - 7, 6, 7, 0x6a8a7c);
   b.rect(x + 1, y - 6, 4, 5, 0xb8d080, MAT.glow);
   b.hline(x, y - 8, 6, R.sand[2]);

@@ -26,7 +26,7 @@ const landing = (into: number, { shaken = 0, press = Infinity, see = () => {} }:
   };
   bike.spawn(world, 0, 38);
   for (let i = 0; i < 60; i++) step(false);
-  Object.assign(bike, { mode: 'air', airborneAnnounced: true, airTime: 0.6, cy: bike.cy + 1.5, vy: -into, peakY: bike.cy + 1.5 + (into * into) / (2 * PHYSICS.rollGravity), shaken, safeTime: 0 });
+  Object.assign(bike, { mode: 'air', airborneAnnounced: true, airTime: PHYSICS.hopSeconds, cy: bike.cy + 1.5, vy: -into, peakY: bike.cy + 1.5 + (into * into) / (2 * PHYSICS.rollGravity), shaken, safeTime: 0 });
   while (bike.mode === 'air') step(press < 0);
   const shots: Shot[] = [];
   for (let i = 0; i < 60; i++) {

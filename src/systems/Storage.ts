@@ -1,5 +1,6 @@
 import { GAME } from '../game/GameConfig.ts';
 import { noSkills, untold, type Skills, type Told } from '../player/Coach.ts';
+import { noMarks } from './Places.ts';
 import { emptyStats, type RideStats } from './Scoring.ts';
 
 export interface Settings {
@@ -46,20 +47,28 @@ export interface SaveData {
   /** The ride-out → his best place at the river. Older books have results of other rides here. */
   missions: Record<string, { best: number }>;
   evening: Evenings;
-  /** The most in one ride-out: riders knocked off, and different weapons in his hand. */
-  outs: { knocked: number; held: number };
+  /** The most in one ride-out: riders knocked off, and different weapons in his hand. And of all of them together: rides to the river, riders knocked off, weapons snatched, metres on one wheel. */
+  outs: { knocked: number; held: number; rides: number; off: number; steals: number; wheel: number };
   /** 'rideout', once its buttons have been explained. */
   briefed: string[];
   totals: RideStats;
   /** Best single-ride values. */
   peaks: RideStats;
   rides: number;
+  /** The longest ride of the day on which the last one was, and that day. */
+  today: { day: string; distance: number };
+  /** The goals that the last few results have named as the next one, and how far along each was then. */
+  named: Record<string, number>;
+  /** Metres to where he fell for the last time and somebody has found his helmet; 0 if nobody has. */
+  lost: number;
   /** What he can do already. */
   skills: Skills;
   /** What has been explained. Nothing is explained twice. */
   told: Told;
   postcards: boolean[];
   visited: boolean[];
+  /** The most there has ever been of what counts in each neighborhood (`Places.ts`). */
+  places: number[];
   goals: Record<string, number>;
   /** Unlocks the player has not looked at yet. */
   fresh: string[];
@@ -80,15 +89,19 @@ export const freshSave = (): SaveData => ({
   best: { endless: { distance: 0, score: 0 } },
   missions: {},
   evening: { open: 1, best: 0 },
-  outs: { knocked: 0, held: 0 },
+  outs: { knocked: 0, held: 0, rides: 0, off: 0, steals: 0, wheel: 0 },
   briefed: [],
   totals: { ...emptyStats(), neighborhoods: 0 },
   peaks: { ...emptyStats(), neighborhoods: 0 },
   rides: 0,
+  today: { day: '', distance: 0 },
+  named: {},
+  lost: 0,
   skills: noSkills(),
   told: untold(),
   postcards: new Array<boolean>(10).fill(false),
   visited: new Array<boolean>(10).fill(false),
+  places: noMarks(),
   goals: {},
   fresh: [],
   look: { ...DEFAULT_LOOK_IDS },

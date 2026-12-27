@@ -6,25 +6,25 @@ import { door, shop, type ShopName } from './Shops.ts';
 import { bowl, dragon, fan, fish, pagoda, teapot } from './Neon.ts';
 import { bulbs, column, CREAM, GLOW, GOLD, JADE, LACQUER, lantern, lattice, neon, rail, roof, scroll, sign, STONE, TILE, TUBE, win } from './Tools.ts';
 
-/** Seven kinds of houses, three storeys as a rule. Every coat has a shop of its own, so that no two in sight are the same. */
+/** The seven houses that everybody photographs, three storeys as a rule. Every coat has a shop of its own, so that no two in sight are the same. */
 
-const BRICK: Ramp = [0x5a3246, 0x8c4444, 0xb85c48, 0xc97860, 0xe6a884];
-const OCHRE: Ramp = [0x7d5648, 0xb98a50, 0xe4b862, 0xf0cc80, 0xfbe6b0];
-const ROSE: Ramp = [0x7a4a5c, 0xb8706c, 0xdf9680, 0xecb096, 0xfad4b8];
-const SEA: Ramp = [0x2c4f60, 0x477c84, 0x68a8a0, 0x86bfb0, 0xb8dcc4];
-const DARK = 0x33243c;
+export const BRICK: Ramp = [0x5a3246, 0x8c4444, 0xb85c48, 0xc97860, 0xe6a884];
+export const OCHRE: Ramp = [0x7d5648, 0xb98a50, 0xe4b862, 0xf0cc80, 0xfbe6b0];
+export const ROSE: Ramp = [0x7a4a5c, 0xb8706c, 0xdf9680, 0xecb096, 0xfad4b8];
+export const SEA: Ramp = [0x2c4f60, 0x477c84, 0x68a8a0, 0x86bfb0, 0xb8dcc4];
+export const DARK = 0x33243c;
 
-const wall = (b: Bitmap, y: number, r: Ramp): void => {
+export const wall = (b: Bitmap, y: number, r: Ramp): void => {
   b.rect(0, y, b.w, b.h - y, r[2]).vline(0, y, b.h - y, r[3]).vline(b.w - 1, y, b.h - y, r[1]);
 };
 
 /** A band of stone between two storeys. */
-const band = (b: Bitmap, y: number, r: Ramp): void => {
+export const band = (b: Bitmap, y: number, r: Ramp): void => {
   b.rect(0, y, b.w, 3, r[3]).hline(0, y, b.w, r[4]).hline(0, y + 3, b.w, r[0]);
 };
 
 /** The entrance to the flats: two steps, a red door, and a light over it. 24 wide. */
-const entrance = (b: Bitmap, x: number, y: number, r: Ramp, leaf: Ramp, id: number): void => {
+export const entrance = (b: Bitmap, x: number, y: number, r: Ramp, leaf: Ramp, id: number): void => {
   b.rect(x, y, 24, 48, r[1]).vline(x, y, 48, r[2]).vline(x + 23, y, 48, r[0]).hline(x, y, 24, r[3]);
   b.rect(x + 4, y + 11, 16, 33, r[0]);
   door(b, x + 6, y + 14, leaf, id, 30);
@@ -33,7 +33,7 @@ const entrance = (b: Bitmap, x: number, y: number, r: Ramp, leaf: Ramp, id: numb
 };
 
 /** An open gallery: lit rooms at the back, columns and a fretwork rail in front. */
-const gallery = (b: Bitmap, x: number, y: number, w: number, h: number, posts: number, paint: Ramp, id: number, lit = false): void => {
+export const gallery = (b: Bitmap, x: number, y: number, w: number, h: number, posts: number, paint: Ramp, id: number, lit = false): void => {
   b.rect(x, y, w, h, DARK).hline(x, y, w, 0x231a30);
   const step = (w - 3) / posts;
   for (let i = 0; i < posts; i++) {
@@ -48,7 +48,7 @@ const gallery = (b: Bitmap, x: number, y: number, w: number, h: number, posts: n
 };
 
 /** A round door in the wall. The lattice leaves stand open, and in the light behind them a little pine grows on its table. */
-const moon = (b: Bitmap, cx: number, cy: number, r: number, frame: Ramp): void => {
+export const moon = (b: Bitmap, cx: number, cy: number, r: number, frame: Ramp): void => {
   b.oval(cx, cy, r + 3, r + 3, frame[1]).oval(cx, cy, r + 2, r + 2, frame[3]);
   b.oval(cx, cy, r, r, 0xf4b458, GLOW).oval(cx, cy - 2, r * 0.62, r * 0.62, 0xffd98a, GLOW);
   for (let j = -r; j < r; j++) for (let i = -r; i < r; i++) {
@@ -60,14 +60,14 @@ const moon = (b: Bitmap, cx: number, cy: number, r: number, frame: Ramp): void =
   b.rect(cx - 6, cy + 4, 12, 2, frame[1]).vline(cx - 5, cy + 6, 6, frame[1]).vline(cx + 4, cy + 6, 6, frame[1]);
 };
 
-const paper = (b: Bitmap, y: number, w: number): void => {
+export const paper = (b: Bitmap, y: number, w: number): void => {
   // Painted board with a running key under the eaves.
   b.rect(0, y, w, 6, LACQUER[1]).hline(0, y, w, LACQUER[0]).hline(0, y + 5, w, GOLD[2]);
   for (let i = 0; i < w; i++) if (i % 8 < 5 && i % 8 !== 3) b.px(i, y + 2 + (i % 8 === 1 || i % 8 === 2 ? 1 : 0), JADE[4]);
 };
 
 /** A narrow storey between two roofs. */
-const loft = (b: Bitmap, x: number, y: number, w: number, h: number, id: number, r: Ramp = LACQUER): void => {
+export const loft = (b: Bitmap, x: number, y: number, w: number, h: number, id: number, r: Ramp = LACQUER): void => {
   b.rect(x, y, w, h, r[1]);
   const n = Math.max(1, Math.round(w / 12));
   const step = w / n;

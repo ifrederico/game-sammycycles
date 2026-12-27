@@ -6,6 +6,7 @@ import { Balance } from './Balance.ts';
 import { Climb } from './Climb.ts';
 import { Jolt } from './Jolt.ts';
 import { Pedals } from './Pedals.ts';
+import type { Plunge } from './Plunge.ts';
 import { Spill } from './Spill.ts';
 import { COM, DRY, HAIR_LOCKS, HAIR_POINTS, createSammyPose, type SammyPose } from './SammyArt.ts';
 
@@ -15,8 +16,8 @@ import { COM, DRY, HAIR_LOCKS, HAIR_POINTS, createSammyPose, type SammyPose } fr
  */
 /** Pixels from one joint of a lock to the next. */
 const LOCKS = [1.5, 1.9, 1.7] as const;
-/** How much of the shaking after a knock stays with him while he is dizzy. */
-const DIZZY = 0.4;
+/** How much of the shaking after a knock stays with him while he is dizzy: on the road, where one has to see it in the front wheel, and in the air. */
+const DIZZY = { road: 0.85, air: 0.4 } as const;
 const JOINTS = HAIR_LOCKS * HAIR_POINTS;
 /** Hips in the saddle; as low as they get, right above the back wheel; and seconds he pushes at most. */
 const SEAT = 23;
@@ -24,6 +25,13 @@ const LOWEST = 17.6;
 const PUSH = 0.7;
 /** Pixels per second at which his hips go down at most. */
 const FALL = 170;
+/** What a press on the road does at once: hips and chest go down with it, and the bicycle sinks into its tyres. Pixels and radians per second. */
+const PRESS = { hips: -165, chest: 5, rear: 62, front: 74 } as const;
+/** Seconds after a perfect landing in which the road gives him back what it has taken, and for which he sits deep after one that was only just alright. */
+const SPRINGS = 0.09;
+const SACK = 0.5;
+/** Flights shorter than this say nothing. */
+const FLOWN = 0.5;
 /** What a landing does to the bicycle under him: pixels it goes down at most, and m/s into the road that count as nothing and as everything. */
 const DIP = 4.6;
 const SOFT = 2.7;
@@ -44,6 +52,9 @@ const SWING = 24;
 /** … and as he opens up again: off the saddle, on long arms and legs. */
 const OPEN = { hipX: -5.6, hipY: 28, lean: 0.5, stretch: 2.2 };
 
+/** How he shows that he is proud: a wave, a fist in the air, a fist that goes up again and again, a hand that draws the turn once more, or look, no hands. */
+export type Pride = 'wave' | 'fist' | 'pump' | 'lasso' | 'hands';
+
 export class SammyAnimator {
   readonly pose = createSammyPose();
   private readonly hipX = new Spring(-5.6, 170, 19);
@@ -51,6 +62,8 @@ export class SammyAnimator {
   private readonly lean = new Spring(0.6, 150, 18);
   private readonly look = new Spring(0, 120, 16);
   private readonly stretch = new Spring(0, 260, 16);
+  /** Seconds for which he is still at full length after pushing off with a hill. */
+  private sprung = 0;
   private readonly bag = new Spring(0, 90, 7);
   private readonly cheer = new Spring(0, 200, 20);
   /** Pixels a landing presses the frame down over the back wheel and over the front one, which springs back further. */
@@ -67,6 +80,8 @@ export class SammyAnimator {
   private clock = 0;
   private blinkAt = 2;
   private cheerFor = 0;
+  private pride: Pride = 'wave';
+  private proudAt = 0;
   private lastVx = 0;
   private lastVy = 0;
   private lastHeave = 0;
@@ -103,6 +118,9 @@ export class SammyAnimator {
   private firm: number = FIRM[0];
   private slips = 0;
   private waited = 0;
+  /** Seconds until he springs up from a perfect landing, and seconds left of getting over a dull one. */
+  private springs = 0;
+  private sack = 0;
   /** Seconds of grinning left. */
   private grin = 0;
   // Tumble.
@@ -132,6 +150,7 @@ export class SammyAnimator {
     this.lean.reset(0.6);
     this.look.reset(0);
     this.stretch.reset(0);
+    this.sprung = 0;
     this.bag.reset(0);
     this.cheer.reset(0);
     this.dipRear.reset(0);
@@ -146,6 +165,7 @@ export class SammyAnimator {
     this.climb.reset();
     this.pose.posed = this.pose.hop = this.pose.tuck = this.ball = this.wasTucked = this.open = 0;
     this.cheerFor = this.grin = this.flight = this.free = 0;
+    this.springs = this.sack = 0;
     this.crouched = this.push = this.waited = this.hard = this.room = this.sink = 0;
     this.folded = false;
     this.pedals.reset();
@@ -158,15 +178,27 @@ export class SammyAnimator {
     }
   }
 
-  /** After a fall: back in the saddle. */
-  remount(): void {
-    if (this.spill.on > 0) this.spill.mount();
-    else this.reset();
+  /** After a fall: back in the saddle. Out of a hole the bicycle comes flying up right behind him, and catches him in the air. */
+  remount(out = false): void {
+    if (this.spill.on > 0) return this.spill.mount();
+    this.reset();
+    if (out) this.spill.launch();
   }
 
-  celebrate(seconds = 0.7): void {
+  celebrate(seconds = 0.7, pride: Pride = 'wave'): void {
     this.cheerFor = Math.max(this.cheerFor, seconds);
+    this.pride = pride;
+    this.proudAt = this.clock;
     this.grin = Math.max(this.grin, seconds + 1);
+  }
+
+  /** He has pushed off with the hill: a quick stretch, from the pedals up to the helmet. */
+  bound(strength: number): void {
+    this.sprung = 0.2 + 0.12 * strength;
+    this.hipY.velocity += 130 + 90 * strength;
+    this.stretch.velocity += 34 + 26 * strength;
+    this.lean.velocity -= 2.4 * strength;
+    this.smile(0.5 + 0.4 * strength);
   }
 
   smile(seconds: number): void {
@@ -179,7 +211,7 @@ export class SammyAnimator {
   }
 
   /** `danger` is `Session.danger`. */
-  update(bike: BicyclePhysics, ride: RidePose, dt: number, groundY: number, danger = 0): void {
+  update(bike: BicyclePhysics, ride: RidePose, dt: number, groundY: number, danger = 0, plunge?: Plunge): void {
     const p = this.pose;
     const { spill } = this;
     const lost = bike.mode === 'crash' && bike.tumble.kind !== null;
@@ -202,7 +234,10 @@ export class SammyAnimator {
     // Down over the bars by about 160 km/h, and hanging on for dear life a little later.
     const tuck = clamp01(fast * 1.2);
     const live = smoothstep(0.88, 1, fast);
-    if (bike.mode === 'ground' && this.rolled === 0 && this.airborne && dt > 0) this.hit(bike.landing.impact, this.jolt.start(bike));
+    if (bike.mode === 'ground' && this.rolled === 0 && this.airborne && dt > 0) {
+      this.hit(bike.landing.impact, this.jolt.start(bike));
+      this.judge(bike);
+    }
     this.airborne = air;
     const dip = this.dipRear.step(0, dt);
     const nose = this.dipFront.step(0, dt);
@@ -374,8 +409,27 @@ export class SammyAnimator {
     // Speed folds Sammy over the bars.
     if (!air && !bike.diving && this.push <= 0) ln += 0.14 * clamp01((bike.speed - 14) / 16) * (1 - tuck);
     // The first pixel moves in the very next picture; the springs only finish what the thumb began.
-    if (dt > 0 && bike.mode !== 'crash' && bike.diving !== this.folded) this.hipY.velocity += bike.diving ? -90 : 70;
+    if (dt > 0 && bike.mode !== 'crash' && bike.diving !== this.folded) {
+      this.hipY.velocity += !bike.diving ? 70 : air ? -90 : PRESS.hips;
+      if (bike.diving && bike.mode === 'ground') {
+        this.lean.velocity += PRESS.chest;
+        this.dipRear.velocity += PRESS.rear;
+        this.dipFront.velocity += PRESS.front;
+      }
+    }
     this.folded = bike.diving;
+    // Only just: his legs give way at once, and it takes him a moment to get up from there.
+    if (this.sack > 0) {
+      const k = smoothstep(0, SACK, (this.sack -= dt));
+      hy += (17 - hy) * k;
+      ln += Math.max(0, 1.3 - ln) * k;
+      tall -= 1.6 * k;
+    }
+    if (this.springs > 0 && (this.springs -= dt) <= 0) {
+      this.hipY.velocity += bike.diving ? 40 : 120;
+      this.stretch.velocity += 26;
+      this.lean.velocity -= bike.diving ? 1 : 3.4;
+    }
     // On one wheel he is somewhere else altogether.
     const { balance } = this;
     balance.update(bike, ride.angle, dt);
@@ -394,7 +448,12 @@ export class SammyAnimator {
     this.load = damp(this.load, bike.mode === 'ground' && dt > 0 ? clamp(across / dt, 0, 130) : 0, 22, dt);
     hy += this.load * (bike.diving ? 0.012 : this.push > 0 ? 0.025 : 0.04) * (1 - 0.85 * tuck);
     p.hipX = this.hipX.step(hx, dt);
-    const top = 28 + 4 * balance.on + 2 * p.long;
+    // Whoever has pushed off with the hill is longer than he ever is otherwise, for the blink of an eye.
+    const sprung = smoothstep(0, 0.1, this.sprung);
+    this.sprung = Math.max(0, this.sprung - dt);
+    hy += 5 * sprung;
+    tall += 4 * sprung;
+    const top = 28 + 4 * balance.on + 2 * p.long + 3 * sprung;
     // A hard landing takes longer.
     this.hipY.stiffness = lerp(150, 95, this.hard);
     this.hipY.damping = lerp(14, 12.5, this.hard);
@@ -412,7 +471,7 @@ export class SammyAnimator {
     // Arms give way, chest and chin go down on the bars.
     if (balance.pull <= 0) p.lean += Math.max(0, 1.62 - p.lean) * clamp01(chest);
     if (this.cheerFor > 0) tall += 0.6 + Math.sin(t * 16) * 0.6;
-    p.stretch = clamp(this.stretch.step(tall - clamp(deep * 0.35, -0.6, 2.2), dt), -2.4 - chest, 2.6);
+    p.stretch = clamp(this.stretch.step(tall - clamp(deep * 0.35, -0.6, 2.2), dt), -2.4 - chest, 2.6 + 2.4 * sprung);
     p.look = this.look.step(clamp(nod - bike.angVel * 0.03, -0.5, 0.5), dt);
 
     // Chin down behind the bars, but not while legs and arms are long.
@@ -432,12 +491,13 @@ export class SammyAnimator {
 
     this.cheerFor = Math.max(0, this.cheerFor - dt);
     // Nobody lets go of the bars at that speed.
-    p.cheer = clamp01(this.cheer.step(this.cheerFor > 0 && !bike.diving && !flipping && tuck < 0.88 ? 1 : 0, dt));
+    // With the button down he stays low, and only the arm goes up.
+    p.cheer = clamp01(this.cheer.step(this.cheerFor > 0 && !(air && bike.diving) && !flipping && tuck < 0.88 ? 1 : 0, dt));
     this.grin = Math.max(0, this.grin - dt);
     // Below the edge of the road it dawns on him.
     const falling = air && ride.cy < groundY;
     p.mood = bike.mode === 'crash' || falling || bike.wobbleTime > 0 || bike.dizzy || balance.fear > 0.4 || this.slip > 0.12 ? 2 : balance.fun === 2 || (this.cheerFor > 0 && tuck >= 0.88) ? 3 : balance.fun === 1 || balance.proud > 0 || this.grin > 0 || tuck > 0.3 || flipping || (air && bike.airTime > 0.7) ? 1 : 0;
-    p.focus = damp(p.focus, (bike.diving && this.grin <= 0 && tuck <= 0.3) || balance.strain > 0 || balance.fear > 0.05 ? 1 : 0, balance.strain > 0 ? 40 : 16, dt);
+    p.focus = damp(p.focus, this.sack > 0.1 || (bike.diving && this.grin <= 0 && tuck <= 0.3) || balance.strain > 0 || balance.fear > 0.05 ? 1 : 0, balance.strain > 0 ? 40 : 16, dt);
     this.blinkAt -= dt;
     // Who would close his eyes now?
     p.blink = this.blinkAt < 0.12 && tuck < 0.3 && this.ball === 0;
@@ -445,7 +505,7 @@ export class SammyAnimator {
 
     // After a rough landing the whole bicycle shakes, as hard as it can from the first moment on. Shaken through, it never comes quite to rest.
     const { jolt } = this;
-    const shake = Math.max(Math.min(1, bike.wobbleTime * 2), bike.dizzy ? DIZZY : 0) * (1 - 0.8 * jolt.quiet);
+    const shake = Math.max(Math.min(1, bike.wobbleTime * 2), bike.dizzy ? (bike.mode === 'ground' ? DIZZY.road : DIZZY.air) : 0) * (1 - 0.8 * jolt.quiet);
     if (shake > 0) {
       // Off the road the whole bicycle, on it only the bars: there both tyres stay where they are.
       if (bike.mode === 'ground') this.rattle = Math.max(this.rattle, shake);
@@ -455,6 +515,7 @@ export class SammyAnimator {
     p.dizzy = bike.dizzy;
     p.round = (t * 5) % TAU;
     balance.finish(p, ride.angle, p.crank, dt);
+    if (p.cheer > 0.01 && this.pride !== 'wave' && balance.side === 0) this.boast(p);
     this.storm(p, bike, live, dt);
     if (this.free > 0.02 && balance.side === 0) this.fly(p);
     if (balance.side === 0 && balance.pull <= 0) climb.show(p);
@@ -468,8 +529,42 @@ export class SammyAnimator {
       p.posed = 0;
       this.tumble(bike, ride, dt, groundY);
       if (spill.on > 0) spill.climb(p, ride, dt);
+      if (plunge?.hole) {
+        // Whoever has just hit the stones needs a moment until he can open his eyes. Then he blinks once, and up he goes.
+        const { gone, deep } = plunge;
+        p.water = Math.min(DRY - 1, (ride.cy - plunge.floor) * PPM);
+        p.stones = deep === 'pit';
+        // Rings run away from where he went under.
+        p.ring = !p.stones && gone > 0 ? 5 + gone * 90 : 0;
+        p.eyes = p.stones ? smoothstep(0.06, 0.1, gone) * (1 - smoothstep(0, 0.03, 0.045 - Math.abs(gone - 0.19))) : 0;
+      }
     }
     this.rideHigh = damp(this.rideHigh, air ? 1 : 0, 6, dt);
+  }
+
+  /** What his hands do up there. The near one goes up behind his helmet and the far one in front of it: one always sees how he grins. */
+  private boast(p: SammyPose): void {
+    const { pride, clock } = this;
+    const k = p.cheer;
+    const t = clock - this.proudAt;
+    p.mood = 3;
+    p.both = Math.max(p.both, k);
+    p.bothX = -10;
+    p.bothY = 15;
+    if (pride === 'hands') {
+      const swing = Math.sin(t * 11) * 1.6;
+      p.bothX += swing;
+      p.wave = Math.max(p.wave, k);
+      p.waveX = 11.5 + swing;
+      p.waveY = 15;
+      return;
+    }
+    p.cheer = 0;
+    if (pride === 'pump') p.bothY = 9.5 + 6.5 * Math.cos(t * 17);
+    else if (pride === 'lasso') {
+      p.bothX = -8 + 6 * Math.cos(t * 16);
+      p.bothY = 14 + 4 * Math.sin(t * 16);
+    }
   }
 
   /** In as the ride says; out quicker than that, because it is the answer to a thumb. */
@@ -527,6 +622,19 @@ export class SammyAnimator {
     this.stretch.velocity -= force * 46 * this.fast;
     this.thrown.velocity += force * 24;
     this.rattle = Math.max(this.rattle, force * smoothstep(0, 0.5, this.fast));
+  }
+
+  /** Three landings that one can tell apart by looking at him: light, plain, and like a sack. A poor one has its own way (`Jolt`). */
+  private judge(bike: BicyclePhysics): void {
+    const { quality, airtime } = bike.landing;
+    this.springs = quality === 'perfect' && airtime > FLOWN ? SPRINGS : 0;
+    this.sack = quality === 'ok' ? SACK : 0;
+    if (quality !== 'ok') return;
+    this.grin = 0;
+    this.hipY.velocity -= 70;
+    this.dipRear.velocity += 60;
+    this.dipFront.velocity += 80;
+    this.thrown.velocity += 9;
   }
 
   /** What the wind and the road do to somebody who is much too fast. */
@@ -686,6 +794,7 @@ export class SammyAnimator {
     // Pixels, y down, relative to the bike's centre. In a hole both of them fall, side by side, and there is nothing to sit down on.
     const deep = ride.cy < groundY;
     if (deep) {
+      this.rx = damp(this.rx, 0, 5, dt);
       this.rvx = damp(this.rvx, 0, 6, dt);
       this.rvy = damp(this.rvy, 0, 6, dt);
     } else this.rvy += 330 * dt;

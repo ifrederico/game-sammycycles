@@ -1,7 +1,7 @@
 import { Rng, hash2, noise01 } from '../utils/Random.ts';
 import { clamp, damp, lerp, TAU } from '../utils/Math.ts';
-import { BACK, type RiderId, type WeaponId } from './Contract.ts';
-import { WINDS, type Body } from './Body.ts';
+import { BACK, cameraOf, type RiderId, type WeaponId } from './Contract.ts';
+import type { Body } from './Body.ts';
 import type { Evening } from './Evening.ts';
 import type { RideOut } from './RideOut.ts';
 import { look, type Way } from './Way.ts';
@@ -103,7 +103,7 @@ const WORTH = 0.02;
  * From here on it is a race. Until then they are arranged round Sammy, from now on everybody rides to the river on his own legs: whatever Sammy wins or
  * loses there is his own doing. Nobody waits for him any more, not even when he falls, and nobody he has left is drawn after him.
  */
-export const RACE = 2050;
+export const RACE = 1950;
 /** The bunch that is the leader alone. */
 const LEADER = 3;
 /** From the last corner on the leader and those behind him are one bunch. */
@@ -127,6 +127,8 @@ const BETWEEN = 10;
 /** Whoever he has passed stays behind him, just out of the picture: metres to the first, and from there to the next. */
 const BEHIND = 3.6;
 const THEN = 1.5;
+/** Whoever waits for him: metres to the first of them, and from there to the next. */
+const FRIEND = { first: 2.4, next: 2.6 } as const;
 /** At his shoulders: metres back on the left and on the right, and how much faster than usual they come up there. */
 const SHOULDER = { left: 0.8, right: 1.4 } as const;
 /**
@@ -148,18 +150,14 @@ const CLINGS = 7;
 const HURRY = 3;
 const EASY = 2.4;
 const WAITS = 2.5;
-/**
- * In the race: metres per second by which the last of them is slower than the first. Whoever rides at the front has the better legs, so whoever Sammy has got to is
- * about as fast as he is. And by how much somebody is faster or slower than that tonight, and for a moment.
- */
-const LADDER = 2;
+/** In the race: metres per second by which somebody is faster or slower tonight than his place in the bunch says, and for a moment. */
 const BREATH = 0.3;
 const WAVERS = 0.4;
 /**
- * And everybody has one sprint left for it, as fast and as long as two of Sammy's own: metres per second, seconds, and the metres of the race in which it begins, each of
+ * And everybody has one sprint left for it, as fast and as long as three of Sammy's own, which is all he can have, too: metres per second, seconds, and the metres of the race in which it begins, each of
  * them somewhere else. Where that is has been settled at the light. Nobody looks at Sammy for it.
  */
-const SPURT = { by: 5.6, lasts: 2.3, from: 0, to: 100 } as const;
+const SPURT = { by: 5.6, lasts: 3.45, from: 0, to: 180 } as const;
 /** Places somebody loses when he has been knocked off, for good: the time he lies there, like Sammy. And seconds until he has found something new to swing. */
 const LOSES = 1;
 const FINDS = 22;
@@ -192,12 +190,15 @@ const PASSES = 2.7;
 const WAVES = 4.5;
 /** Seconds somebody waits for Sammy who has fallen behind until he looks round for him, and for the first time after that. And how many of them do. */
 const LOOKS_ROUND = 1.2;
-const CALL = 3;
 /** Seconds somebody remembers a blow that he has not given back. */
 export const OWES = 26;
 /** Metres per second at which they roll out to the river, and by which somebody is faster who is still on his way to them: twice as many where nobody can see it. */
 export const HOME = 13;
 const JOINS = 17;
+/** And whoever was far in front lets it roll as slowly as this until they are there. */
+const COMES_BACK = 2.5;
+/** Whoever is there before him has done what he came for, and lets it roll until he is there, too. */
+const DONE_IT = 3;
 
 /** At the light: metres somebody rolls to the front and back again, how quickly he does that and how quickly somebody sways on the pedals, and when there is a bell. */
 const ROLLS = 0.3;
@@ -218,26 +219,47 @@ const TURNS = 1.4;
 const ASIDE = 0.6;
 /** Seconds somebody goes on trying to get at one of the others, and metres in front of Sammy at least: any nearer, and it would look like his doing. */
 const QUARRELS = 3.2;
-const FAR_OFF = 5;
+const FAR_OFF = 6.4;
 /** How quickly somebody goes from side to side who has met a fish, and who sees nothing, in radians per second. */
 const SWIMS = 5.5;
 const DRIFTS = 4.2;
 /** Seconds somebody stays on the side of the street to which a blow has sent him. */
 const STAYS = 2.6;
+/** How much of a fighter everybody is at least when it is about his place at the river. */
+const WILL = 0.5;
+/** Metres per second the one to beat gives away in the race to have Sammy beside him, once. He is never faster for it. */
+const EASES = 2.5;
 /** Seconds somebody has to have been in the picture before he may lift a hand. */
 const SEEN = 0.9;
 /** Metres before the river from which on nobody comes to see him any more: there they all look ahead. */
-export const FINALE = 110;
+export const FINALE = 40;
 /**
  * Where they ride behind the line, from left to right: the share of the way from Sammy to the edge of the picture, and metres in front of him. Whoever is
  * further away looks over the shoulders of two others, so nobody hides anybody's face, and nobody stands in anybody's elbows, even in the narrowest picture.
+ * Whoever has won rides in front of all of them, right against the sun, with the next two behind his shoulders.
  */
-const RANKS = [[-1, 2.2], [-0.8, 5.6], [-0.6, 9], [-0.4, 5], [-0.2, 8.2], [0.17, 9.2], [0.34, 5.8], [0.5, 8.4], [0.6, 3.9], [0.84, 5.8], [1, 2]] as const;
+type Spot = readonly [number, number];
+const RANKS: readonly Spot[] = [[-1, 2.2], [-0.8, 4.4], [-0.66, 6.4], [-0.4, 5], [0.36, 4.6], [0.5, 6.4], [0.62, 3.2], [0.84, 5], [1, 2]];
+const AHEAD: readonly Spot[] = [[0, 10.4], [-0.27, 8.4], [0.3, 8.4]];
+/** And when that is Sammy, they fly in behind him like geese, on both sides of the light that the sun lays on the road, and a second arrow inside the first one. */
+const AFTER_HIM: readonly Spot[] = [[-1.09, -4.9], [-0.96, -3.9], [-0.82, -2.9], [-0.68, -5.4], [-0.38, -4.3], [0.38, -4.3], [0.82, -2.9], [0.96, -3.9], [1.09, -4.9]];
+/** Whoever it was all about tonight: wheel to wheel with him. When Sammy has won, he and the next one lead the arrow. */
+const AT_HIS_SIDE: readonly Spot[] = [[-0.78, 0.5], [0.78, 0.5]];
+const NEXT_TO_HIM: readonly Spot[] = [[-0.6, -2], [0.6, -2]];
+/** Metres in front of Sammy, so behind him, where somebody goes over to his other side: any nearer, and he would hide him. */
+const GOES_OVER = -3.6;
+/** Metres behind his place from which on nobody is in his way any more. */
+const THERE = 2;
+/** And this near to his row he is in it. In the arrow behind Sammy the rows are closer than anybody would ride behind somebody else, so there it is `THERE`. */
+const IN_ROW = 0.8;
+/** Whoever rides at Sammy's side is let through by the others over the last metres. */
+const COMES_UP = 4;
 /** So much shorter their two ways have to be, or they would do that all the time: in square metres. */
 const SWAPS = 0.25;
-/** Half of the widest of them, and metres beside Sammy that are enough in the widest picture, or it would not be a crew. */
+/** Half of the widest of them, and metres beside Sammy that are enough in the widest picture, or it would not be a crew. Behind him they need more, or they would cover each other. */
 const OWN = 0.6;
 const TOGETHER = 3.2;
+const WEDGE = 4.6;
 /** And half of the slimmest: whoever stands next to somebody pushes him this near to the edge and no further. */
 const SLIM = 0.45;
 /** Metres behind Sammy that nobody can see any more: whoever wants to catch up there is not held up by cars. */
@@ -265,8 +287,12 @@ const STAGE = { half: 2.3, wider: 0.45 } as const;
 const FOLLOWS = 0.8;
 /** How much further in somebody rides whom the others are to see. */
 const IN_FULL = 0.6;
+/** And somebody who has been struck, or who lies there with his bicycle beside him: all of him is to be seen. Right beside Sammy there is less room for that. */
+export const inset = (dz: number): number => clamp(0.4 + dz * 0.25, 0.4, 0.9);
 /** Whoever gets between him and the eye nearer than this pulls level with him, whoever is further back drops behind. */
 const LEVEL_UP = -1.4;
+/** In the race: metres to the side within which he goes over to somebody who breaks the wind for him. */
+const SEEKS = 5;
 
 /** Decides for one rival what he does next. Reads the ride and changes only him. */
 export class Rival {
@@ -292,7 +318,10 @@ export class Rival {
   private looks = LOOKS_ROUND;
   /** Seconds he remembers that Sammy has had the last word. */
   owes = 0;
-  private rang = false;
+  /** Has rung on his way past Sammy. */
+  rang = false;
+  /** Has waved to him on his way back to him. */
+  private waved = false;
   /** How long he has been level with him. */
   private level = 0;
   /** Will lift a hand as soon as he is there, whatever the others do. */
@@ -304,6 +333,8 @@ export class Rival {
   private sought = 0;
   /** Has had one of Sammy's linzers, and never lifts a hand against him again: he comes up beside him on one wheel instead. */
   friend = false;
+  /** Has lifted a hand against him in the race. */
+  dared = false;
   /** Has the legs to go with him when he boosts. */
   answers = false;
   /** Where he belongs, from the back of the pack to the front, and by how many places he has been thrown back. */
@@ -327,6 +358,8 @@ export class Rival {
   private phase: number;
   /** Rides at Sammy's left shoulder (-1) or at his right one (1), as there is nobody else to be seen. */
   wing: -1 | 0 | 1 = 0;
+  /** Sammy has fallen behind, and he is one of those who wait for him: the first, second or third of them, or -1. */
+  lingers = -1;
   /** Sammy has earned to leave him behind. */
   passed = false;
   /** Seconds he puts up with it that Sammy has got past him, and how many of those between them do: whoever is further ahead closes the gap. */
@@ -400,7 +433,7 @@ export class Rival {
     this.visits = TRIES;
     this.stays = lerp(WITH_HIM[0], WITH_HIM[1], this.roll());
     this.level = 0;
-    this.rang = false;
+    this.waved = false;
   }
 
   /** Rides on past Sammy, or lets him past. */
@@ -410,7 +443,7 @@ export class Rival {
   }
 
   /** And off again. */
-  private leaves(ride: RideOut): void {
+  leaves(ride: RideOut): void {
     this.guest = 0;
     this.visits = 0;
     this.means = this.greets = false;
@@ -478,7 +511,7 @@ export class Rival {
     this.seen = near ? this.seen + dt : 0;
     if (this.guest) this.calls(ride, dz, dt);
 
-    this.wish = ride.home ? this.rollsOut(ride, dz) : body.act === 'eat' ? 8.5 : this.pace(ride, dz, dt);
+    this.wish = ride.home ? this.rollsOut(ride, dz) : body.act === 'eat' ? 8.5 : body.home ? DONE_IT : this.pace(ride, dz, dt);
     body.most = this.steer(ride, dt);
     body.want = Math.min(this.wish, body.most);
 
@@ -493,7 +526,8 @@ export class Rival {
       if (!ride.lifted || Math.abs(dz) > 24) this.joins = Infinity;
     }
     this.high = Math.max(0, this.high - dt);
-    const up = (ride.home ? ride.pace > 5 : this.high > 0) && body.act === 'ride' && body.y === 0;
+    // Whoever wobbles needs both wheels.
+    const up = (ride.home ? ride.pace > 5 : this.high > 0) && body.act === 'ride' && body.y === 0 && !body.shaky;
     body.wheel = damp(body.wheel, up ? 0.8 + 0.12 * Math.sin(this.phase * 1.1) : 0, up ? 7 : 9, dt);
     if (!up && body.wheel < 0.01) body.wheel = 0;
 
@@ -514,14 +548,16 @@ export class Rival {
     const { sammy } = ride;
     this.beaten = Math.max(0, this.beaten - dt);
     const off = this.stands(ride) - dz;
-    // Nobody rides away from him: they look round and let it roll until he is there again.
-    const waits = clamp((-off - 8) * 0.2, 0, WAITS);
-    this.looks = waits > 0 && ride.race === 0 && this.due(ride) < CALL ? this.looks - dt : LOOKS_ROUND;
+    // Whoever waits for him looks round and lets it roll until he is there again. Everybody else rides on.
+    const waits = this.lingers < 0 ? 0 : clamp((-off - 2) * 0.4, 0, WAITS);
+    this.looks = waits > 0 && ride.race === 0 ? this.looks - dt : LOOKS_ROUND;
     const pulled = clamp(off * 0.4, -EASY - waits, HURRY);
     // In the race only his own legs count, a little more now and a little less then.
-    const { cruise, legs } = ride.evening;
-    const alone = cruise + legs - LADDER * (1 - this.place / (ride.minds.length - 1)) + this.breath * BREATH + Math.sin(this.phase * 0.9 + this.own) * WAVERS;
-    const sprints = body.z > this.spurts && this.spurt > 0 && body.act === 'ride';
+    const { cruise, legs, trails } = ride.evening;
+    const alone = cruise + legs + (ride.race > 0 ? ride.lee(body) : 0) - trails * (1 - this.place / (ride.minds.length - 1)) + this.breath * BREATH + Math.sin(this.phase * 0.9 + this.own) * WAVERS;
+    // The one to beat has something to see to first, if Sammy is right behind him.
+    const dares = ride.dares(this) && dz > LEVEL_WITH;
+    const sprints = body.z > this.spurts && this.spurt > 0 && body.act === 'ride' && !dares;
     if (sprints) this.spurt -= dt;
     let want = lerp(ride.usual + pulled, alone + (sprints ? SPURT.by : 0), ride.race);
     // Of the two who hang on to him one can go with him when he boosts. The other has to let him go, and is back soon after.
@@ -531,8 +567,9 @@ export class Rival {
     if (this.foe) want = this.foe.v + clamp((this.foe.z - body.z) * 1.8, -5, 6);
     else if (this.guest || this.goes > 0) {
       const comes = Math.min(HUNTS * cruise, sammy.v + clamp(((this.goes > 0 ? this.past : this.beaten > 0 ? -LEVEL_WITH : LEVEL_WITH) - dz) * 1.6, -5.5, 6));
-      // In the race he rides beside him as long as their legs are the same, and not a metre longer.
-      want = lerp(comes, alone + (sprints ? SPURT.by : 0), ride.race);
+      // In the race he rides beside him as long as their legs are the same, and not a metre longer. Only the one to beat lets it roll for his one blow.
+      const own = alone + (sprints ? SPURT.by : 0);
+      want = lerp(comes, dares ? clamp(comes, own - EASES, own) : own, ride.race);
     }
     // Behind the camera nobody sees how somebody catches up whom Sammy needs beside him, nor how quickly he gets going.
     if (dz < -UNSEEN && ride.race === 0 && (this.wing || this.guest)) {
@@ -544,38 +581,66 @@ export class Rival {
     return body.act === 'hit' ? Math.min(want, body.v) : want;
   }
 
-  /** Across the line they all come together once more, against the sun: he as number `i` from the left. */
-  lineUp(i: number): void {
+  /** Across the line they all come together once more, against the sun, and here is his place. `beside`: right next to Sammy. `earned`: he trades it with nobody. */
+  private takes(spot: Spot, earned = false, beside = false): void {
     this.wing = 0;
-    this.spot = RANKS[i]!;
+    this.spot = spot;
+    this.earned = earned;
+    this.beside = beside;
+  }
+
+  /** Who rides where. `minds`: as they have come in, or will. `his`: whoever it was all about tonight. */
+  static lineUp(ride: RideOut, minds: readonly Rival[], his: Rival | undefined): void {
+    const { sammy } = ride;
+    const won = ride.place === 1;
+    const rest = minds.filter((m) => m !== his);
+    const beside = [...(his ? [his] : []), ...(won ? rest.splice(0, his ? 1 : 2) : [])].sort((a, b) => a.body.x - b.body.x);
+    const sides = won ? NEXT_TO_HIM : AT_HIS_SIDE;
+    beside.forEach((m, i) => {
+      const [x, z] = sides[beside.length > 1 ? i : m.body.x < sammy.x ? 0 : 1]!;
+      // Whoever it was all about is the nearest.
+      m.takes(his && m !== his ? [x * 1.1, z - 0.2] : [x, z], true, true);
+    });
+    // From left to right as they are, so that nobody has to cross anybody else.
+    if (!won) [rest.shift()!, ...rest.splice(0, 2).sort((a, b) => a.body.x - b.body.x)].forEach((m, i) => m.takes(AHEAD[i]!, true));
+    const rows = won ? AFTER_HIM : RANKS;
+    rest.sort((a, b) => a.body.x - b.body.x).forEach((m, i) => m.takes(rows[i < rest.length / 2 ? i : i + rows.length - rest.length]!));
   }
 
   /** Each of them would have to get through the other one, or past him. So they trade places, and whoever is there first goes furthest. `wide`: metres to either side of Sammy that can be seen. */
-  trade(o: Rival, wide: number): void {
+  trade(o: Rival, wide: number, eye: number): void {
     const { spot } = this;
+    if (this.earned || o.earned) return;
     // Further away the same place in the picture is further out on the street.
-    const out = spot[0] * (1 + spot[1] / BACK) - o.spot[0] * (1 + o.spot[1] / BACK);
+    const out = spot[0] * (1 + spot[1] / eye) - o.spot[0] * (1 + o.spot[1] / eye);
     if ((this.body.x - o.body.x) * out * wide + (this.body.z - o.body.z) * (spot[1] - o.spot[1]) > -SWAPS) return;
     this.spot = o.spot;
     o.spot = spot;
   }
 
-  private spot: (typeof RANKS)[number] = RANKS[0];
+  private spot: Spot = RANKS[0]!;
+  private earned = false;
+  private beside = false;
 
-  private rollsOut(ride: RideOut, dz: number): number {
-    return clamp(ride.pace + (this.spot[1] - dz) * 1.2, Math.min(5, ride.pace), ride.pace + (dz < -2 * UNSEEN ? 2 * JOINS : JOINS));
+  private crosses(ride: RideOut, dz: number): boolean {
+    return this.beside && dz < 0 && Math.sign(this.spot[0]) * (this.body.x - ride.sammy.x) < ARM - 0.4;
   }
 
-  /** On his way to Sammy: first a bell, then a front wheel beside him, then a shoulder, or a friendly wheelie. And after a while he has seen enough. */
+  private rollsOut(ride: RideOut, dz: number): number {
+    // Whoever has his place on the other side of Sammy gets over there behind his back wheel.
+    const there = this.crosses(ride, dz) ? GOES_OVER : this.spot[1];
+    // Whoever it was all about may have been far in front, and has to be back at Sammy's side before the picture stands: he nearly waits for him.
+    // And as soon as they brake for the water, all of them do it alike.
+    return clamp((ride.pace < HOME ? ride.pace : Math.max(ride.pace, ride.sammy.v)) + (there - dz) * 1.2, Math.min(COMES_BACK, ride.pace), ride.pace + (dz < -2 * UNSEEN ? 2 * JOINS : JOINS));
+  }
+
+  /** On his way to Sammy: first a bell (`RideOut.ring`), then a front wheel beside him, then a shoulder, or a friendly wheelie. And after a while he has seen enough. */
   private calls(ride: RideOut, dz: number, dt: number): void {
     const { body } = this;
     const { sammy } = ride;
-    // Whoever comes from behind says so, and whoever lets himself fall back from the front looks round with an arm in the air.
-    if (!this.rang && dz < 0 && dz > -9) {
-      this.rang = true;
-      ride.bell(body.id);
-    } else if (!this.rang && dz > WAVES && body.act === 'ride' && body.y === 0) {
-      this.rang = true;
+    // Whoever lets himself fall back from the front looks round with an arm in the air.
+    if (!this.waved && dz > WAVES && body.act === 'ride' && body.y === 0) {
+      this.waved = true;
       body.cheer();
     }
     const dx = body.x - sammy.x;
@@ -621,11 +686,12 @@ export class Rival {
     const ahead = due <= 0 ? due : this.beaten > 0 ? 0 : Math.max(0.1, due - this.closes);
     this.passed = ahead <= 0;
     const drifts = Math.sin(this.phase * 0.45 + this.own) * 1.6;
+    if (this.lingers >= 0) return FRIEND.first + this.lingers * FRIEND.next + drifts * 0.5;
     if (this.wing) return drifts * 0.4 - (this.wing < 0 ? SHOULDER.left : SHOULDER.right);
-    if (this.passed) return ahead * THEN - BEHIND + drifts;
+    if (this.passed) return ahead * THEN - BEHIND + drifts + ride.lag;
     const last = this.body.z > CORNER ? LEADER - 1 : LEADER;
     const between = Math.max(0, Math.min(last, this.seat.bunch) - Math.min(last, ride.bunch));
-    return 1.6 + between * BETWEEN + ahead * NEXT * (between ? ride.strung : 1) + drifts;
+    return 1.6 + between * BETWEEN + ahead * NEXT * (between ? ride.strung : 1) + drifts + Math.max(0, ride.lag);
   }
 
   /**
@@ -654,7 +720,8 @@ export class Rival {
     const { x, z } = this.body;
     let near = CLEAR;
     for (const o of ride.riders) {
-      if (o.act !== 'fall' || Math.abs(o.z - z) > TUMBLES) continue;
+      // Whoever slides because of Sammy comes too fast for that.
+      if (o.act !== 'fall' || ride.rollsOn(o) || Math.abs(o.z - z) > TUMBLES) continue;
       const ends = o.x + o.knock * SLIDES_ON;
       const off = Math.abs(x - o.x);
       if (off < near) {
@@ -673,6 +740,9 @@ export class Rival {
     let to = who.lane * half + Math.sin(this.phase * 1.7) * who.weave * (body.wheel > 0.4 ? 1 : 0.4);
     let most = Infinity;
     const dz = body.z - sammy.z;
+    // In the race nobody stays in the wind who can ride behind somebody.
+    const shelter = ride.race > 0 ? ride.shelter(body, SEEKS) : null;
+    if (shelter) to = shelter.x + (body.x >= shelter.x ? ARM : -ARM);
     // Where a blow has sent him he stays for a while: half of the joke is how far that is.
     if (body.calm < STAYS) to = body.x;
     // Stays in front of Sammy when he comes from behind.
@@ -693,11 +763,12 @@ export class Rival {
     // Somebody comes off right beside him: he makes room before the other one gets there.
     const flees = body.act === 'ride' && this.flees(ride);
     if (flees) to = this.clear;
-    if (reels) to = onStage(sammy.x + (body.x >= sammy.x ? 1 : -1) * Math.max(Math.abs(to - sammy.x), ARM), Math.min(dz, body.beside), sammy.x);
+    if (reels) to = onStage(sammy.x + (body.x >= sammy.x ? 1 : -1) * Math.max(Math.abs(to - sammy.x), ARM), Math.min(dz, body.beside), sammy.x, inset(Math.min(dz, body.beside)));
     to = clamp(to, -half, half);
 
     // Behind the line they spread as far as the picture shows them, and it shows less of the street the nearer they are.
-    if (ride.home) to = clamp(this.spot[0] * Math.min(ride.frame - OWN, TOGETHER) * (1 + clamp(dz, -BACK * 0.3, this.spot[1]) / BACK), -half, half);
+    const eye = cameraOf(ride).back;
+    if (ride.home) to = clamp(this.spot[0] * Math.min(ride.frame - OWN, eye > BACK ? WEDGE : TOGETHER) * (1 + clamp(dz, Math.min(-BACK * 0.3, this.spot[1]), this.spot[1]) / eye), -half, half);
     // The kids never miss a ramp, unless they would not get there in time.
     let flies = body.y > 0;
     if (who.up > 0.5 && !reels) {
@@ -710,7 +781,8 @@ export class Rival {
       }
     }
     // Whoever is behind Sammy rides between him and the eye: he swings out in time, or stays back until he can.
-    if (dz < -0.3 && dz > -SWINGS_OUT && !sammy.down && !reels) {
+    // Not whoever is to ride at his side behind the line: from there he would be out of the picture.
+    if (eye === BACK && dz < (this.beside && ride.home ? LEVEL_UP : -0.3) && dz > -SWINGS_OUT && !sammy.down && !reels) {
       const dx = body.x - sammy.x;
       if (Math.abs(to - sammy.x) < BESIDE_HIM) {
         const side = Math.abs(sammy.x) > half - BESIDE_HIM ? -Math.sign(sammy.x) : this.wing || (dx >= 0 ? 1 : -1);
@@ -719,11 +791,12 @@ export class Rival {
       // No room at his side: up to him, or back.
       if (Math.abs(dx) < (dz < -2.6 ? 1.2 : 1) && dz < LEVEL_UP) most = Math.min(most, sammy.v - Math.max((dz + 4.4) * 0.8, dz < -2.6 ? -Infinity : 3));
     }
-    // Behind the line nobody is pushed out of the picture by whoever stands next to him.
-    const edge = ride.home && dz > 0 ? Math.min(half, (ride.frame - SLIM) * (1 + dz / BACK)) : half;
+    // Behind the line nobody is pushed out of the picture by whoever stands next to him. Only whoever still has to get past somebody there may go round him.
+    const edge = ride.home && (dz > 0 || eye > BACK) && this.spot[1] - dz < THERE ? Math.min(half, (ride.frame - SLIM) * (1 + dz / eye)) : half;
     to = clamp(to, -edge, edge);
-    // Around whatever is in the way, or behind it. With a newspaper in his face he sees none of it.
-    if (!body.blind) {
+    // Around whatever is in the way, or behind it. With a newspaper in his face he sees none of it. And who has reached his row behind the line rides as fast as all of
+    // them: whoever is in front there is in nobody's way.
+    if (!body.blind && !(ride.home && (Math.abs(this.spot[1] - dz) < (eye > BACK ? THERE : IN_ROW) || (this.beside && Math.abs(dz) < COMES_UP)))) {
       look(body, to, this.wish, edge, ride.blocks, ride.solids, flies, this.way);
       to = this.way.x;
       most = Math.min(most, this.way.most);
@@ -748,8 +821,8 @@ export class Rival {
     }
     if (this.friend || this.rest > 0 || (ride.truce > 0 && !this.greets) || this.seen < SEEN || sammy.safe > 0 || sammy.y > 0.3 || sammy.down) return;
     const dx = sammy.x - body.x;
-    // Whoever says hello comes so close that an empty hand can answer.
-    if (dz < (this.greets ? REACHES : -0.7) || dz > 1.3 || Math.abs(dx) > (this.greets ? SHOVE.reach : ride.reachOf(body))) return;
+    // Whatever he holds, he comes so close that an empty hand can answer.
+    if (dz < (this.greets ? REACHES : -0.7) || dz > 1.3 || Math.abs(dx) > SHOVE.reach) return;
     if (this.greets) {
       // Until it lands.
       this.high = 0;
@@ -758,15 +831,21 @@ export class Rival {
       return body.swing(dx >= 0 ? 1 : -1);
     }
     const { heat, evening } = ride;
+    const race = ride.race > 0;
     if (this.guest) {
-      if (!this.means || this.level < lerp(SIZES_UP[0], SIZES_UP[1], evening.wild)) return;
+      // In the race there is no time to look him over first.
+      if (!this.means || (!race && this.level < lerp(SIZES_UP[0], SIZES_UP[1], evening.wild))) return;
       this.means = false;
+      this.dared ||= race;
       this.owes = 0;
-      this.stays = Math.max(this.stays, WINDS.rival + DONE);
+      this.stays = Math.max(this.stays, body.winds + DONE);
     } else {
       // Now or in a moment: nobody is a machine.
       this.rest = 0.5 + this.roll() * 0.6;
-      if (!ride.may(this) || this.roll() > who.temper * heat * (0.75 + 0.5 * evening.wild)) return;
+      if (!ride.may(this)) return;
+      // The one to beat does not give it away. He does that once, and after that he is like all the others.
+      if (!(race && body === ride.host && !this.dared) && this.roll() > Math.max(who.temper, race ? WILL : 0) * heat * (0.75 + 0.5 * evening.wild)) return;
+      this.dared ||= race;
     }
     this.rest = (5.5 - who.temper * 3.6 + this.roll() * 1.6) / (0.55 + 0.45 * heat);
     ride.truce = (TURNS * (1.3 - 0.45 * evening.wild)) / (0.45 + 0.55 * heat);

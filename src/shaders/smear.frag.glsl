@@ -9,6 +9,11 @@ uniform float uGlow;  // how much more bright pixels leave behind than dark ones
 uniform float uRoad;  // 1 = follow the road instead of the line of flight
 out vec4 outColor;
 
+// As in `CourseArt.writeHeights`.
+const int HOLE = 10;
+// Rows from the road down to the rubble in it.
+const int FLOOR = 122;
+
 int row(int col) {
   return int(floor(texelFetch(uHeights, ivec2(col, 0), 0).x + 0.5));
 }
@@ -23,6 +28,11 @@ void main() {
   if (uRoad > 0.5) {
     surface = int(texelFetch(uHeights, ivec2(p.x, 0), 0).y + 0.5);
     here = row(p.x);
+    // A hole in the street is no part of the road that rushes past: it stays as sharp as everything else that he has to see in time.
+    if (surface == HOLE && last.y - p.y - here < FLOOR) {
+      outColor = texelFetch(uTex, p, 0);
+      return;
+    }
     // Far below, the blocks lie level and pass like everything else.
     road = last.y - p.y - here < 30;
   }

@@ -189,6 +189,57 @@ vec3 streaks(int wx, int d, int y) {
   return m > 0.0 ? sum * (0.62 * (1.0 - exp(-m * 2.2)) / m) : sum;
 }
 
+// A hole where the road has fallen in. Its walls are what is left of the street: under the overhanging asphalt the sand has run out, further down the
+// earth leans in, in lumps, until it meets the rubble on the floor. How far a wall stands into the hole at `q` pixels below the road, less than 0 where it
+// has given way. Up to the kerb it is 0: there the hole is as wide as the ride says.
+float wall(float q, int wy, float side) {
+  if (q < 9.0) return 0.0;
+  float jag = floor(3.0 * hash2(vec2(floor(float(wy) / 6.0), side + 3.0))) + floor(2.4 * hash2(vec2(floor(float(wy) / 2.0), side + 8.0)));
+  return floor(jag - 1.0 - 6.0 * smoothstep(8.0, 17.0, q) + 5.0 * smoothstep(24.0, 40.0, q) + 11.0 * smoothstep(48.0, 104.0, q));
+}
+
+// What one sees in it. `near`: pixels to the closer wall. `sunny`: 1 on the side that has the light, which comes in from the upper left.
+vec3 pit(int wx, int wy, float q, float near, bool right, bool sunny, int stage, int bed, ivec2 px) {
+  vec3 earth = underground(wx, wy, 40, stage, bed);
+  // The broken ends of the walls, turned to us a little: one in the light, one in the dark.
+  if (near < (right ? 5.0 : 3.0) + floor(3.0 * hash2(vec2(floor(float(wy) / 4.0), right ? 51.0 : 50.0)))) {
+    vec3 face = q < 13.0 ? ASPHALT * 0.9 : q < 24.0 ? vec3(0.50, 0.40, 0.33) : earth * 1.12;
+    return right ? face * (near < 2.0 ? 1.62 : 1.26) : mix(face * 0.42, DEEP, 0.3);
+  }
+  // The far wall: paving, the bed of sand under it, and earth down to the floor. The day falls in as far as its slant allows, and on the shaded side it is
+  // dim, but never a black spot: from afar one has to see at once that something is missing here, and how deep it is.
+  vec3 c = q < -2.0 ? LAVENDER * 0.74 : q < 2.0 ? LAVENDER * 0.46 : q < 9.0 ? vec3(0.44, 0.345, 0.31) * (grain(wx, wy, 3, 2, 6.0) > 0.7 ? 0.84 : 1.0) : earth * 1.9;
+  if (!sunny && q > -2.0) c *= 0.56;
+  return mix(c, DEEP, banded(clamp(0.06 + q / 170.0, 0.0, 0.62), 9.0, px));
+}
+
+// Stones and pieces of the road that have come down with it, each with its upper left side in the light. `deep` says how far a pixel lies under the top of
+// the heap, and is moved to the middle of its stone, so that the heap ends in whole stones. False where there is none.
+bool rubble(int wx, int wy, bool sunny, vec3 rock, inout float deep, out vec3 c) {
+  vec2 p = vec2(float(wx) / 10.0, float(wy) / 6.5);
+  vec2 cell = floor(p);
+  float first = 9.0;
+  float second = 9.0;
+  vec2 to = vec2(0.0);
+  float n = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 id = cell + vec2(float(i), float(j));
+      vec2 d = p - id - 0.18 - 0.64 * vec2(hash2(id + 23.0), hash2(id + 67.0));
+      // Corners instead of curves.
+      float r = max(abs(d.x) + abs(d.y) * 0.45, abs(d.y) + abs(d.x) * 0.35);
+      if (r < first) { second = first; first = r; to = d; n = hash2(id + 11.0); }
+      else if (r < second) second = r;
+    }
+  }
+  deep += to.y * 6.5;
+  c = n > 0.5 ? ASPHALT * (0.9 + 0.4 * n) : mix(rock, vec3(0.45, 0.37, 0.33), n);
+  float face = to.y * 1.3 - to.x * 0.8;
+  c *= second - first < 0.13 ? 0.42 : face > 0.26 ? 1.42 : face < -0.2 ? 0.66 : 1.0;
+  c *= sunny ? 2.3 : 1.35;
+  return deep > 0.0;
+}
+
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   int col = px.x;
@@ -199,6 +250,8 @@ void main() {
   int stage = clamp(int((H.y - float(surf)) * 25.0 + 0.5), 0, 9);
   float slope = H.z;
   int edge = int(H.w);
+  bool beyond = surf < 10 && edge >= 200;
+  if (beyond) edge -= 200;
   // Turf that rounds off into a pond.
   bool bank = surf == 14;
   if (bank) surf = 2;
@@ -227,6 +280,7 @@ void main() {
     }
   }
   float unlit = 0.0;
+  bool hollow = false; // inside a hole in the street
   float bright = 0.0;
 
   if (surf == 12) {
@@ -258,16 +312,31 @@ void main() {
     outColor = vec4(a, 1.0);
     return;
   } else if (surf == 10) {
-    // A hole in the street: the far wall of the excavation, sinking into darkness.
-    int rough = d + int(3.0 * grain(wx, 0, 5, 1, 9.0)) - 2;
-    if (rough < -8) discard;
-    if (rough < -5) c = LAVENDER * 0.55;
+    // A hole in the street, `W` wide. This column is `e` from its near edge.
+    float e = H.w;
+    float W = H.z;
+    float q = float(d);
+    float left = e - wall(q, wy, 0.0);
+    float right = W - e - wall(q, wy, 1.0);
+    bool sunny = e > 5.0 + 0.62 * q;
+    float u = 2.0 * e / W - 1.0;
+    // The floor: a heap that leans on both walls.
+    float bottom = 98.0 - 22.0 * u * u;
+    if (q < -5.0 - floor(1.6 * hash2(vec2(floor(float(wx) / 4.0), 92.0)))) discard;
+    bool wild = stage == PARK_STAGE || stage == PEAKS;
+    float heap = q - bottom;
+    vec3 stones;
+    bool on = heap > -8.0 && heap < 24.0 && rubble(wx, wy, sunny, ROCK[stage], heap, stones);
+    hollow = left >= 0.0 && right >= 0.0 && heap <= 15.0;
+    if (!hollow) c = underground(wx, wy, d - (wild ? 10 : 30), stage, bed);
+    else if (on) c = stones;
     else {
-      float n = grain(wx, wy, 9, 6, 3.0);
-      c = mix(vec3(0.30, 0.24, 0.27), vec3(0.24, 0.20, 0.26), step(0.55, n));
-      if (rough > 5) c = underground(wx, wy, max(d, 24), stage, bed) * 0.5;
-      float k = clamp(float(d) / 84.0, 0.0, 1.0);
-      c = mix(c, DEEP, banded(k, 9.0, px));
+      c = pit(wx, wy, q, min(left, right), right < left, sunny, stage, bed, px);
+      // The mains, torn off: an iron pipe out of the wall that has the light, a clay one out of the other.
+      float iron = q - 37.0;
+      float clay = q - 25.0;
+      if (right < 13.0 && iron >= 0.0 && iron < 6.0) c = right > 11.0 ? (iron > 0.0 && iron < 5.0 ? DEEP : STEEL * 0.8) : STEEL * (iron < 1.0 ? 1.05 : iron < 3.0 ? 1.3 : iron < 5.0 ? 0.74 : 0.46);
+      else if (left < 9.0 && clay >= 0.0 && clay < 4.0) c = vec3(0.56, 0.34, 0.29) * (left > 7.0 ? 0.42 : clay < 1.0 ? 1.0 : clay < 3.0 ? 0.76 : 0.5);
     }
   } else if (surf == 1) {
     // Bridge deck: a roadway on steel, and a truss you can see the water through.
@@ -464,16 +533,15 @@ void main() {
 
   bool stone = edge < 0 && surf < 10 && d > 7 && quay(wx, wy, d, edge <= -100 ? -edge - 101 : -edge - 1, stage, edge <= -100, c);
 
-  // Broken ends beside a gap.
-  if (surf < 10 && edge >= 0 && edge < 4 && d > 4 && int(3.0 * grain(0, wy, 1, 4, float(uOrigin.x > 0))) > edge) {
-    // The far wall of the hole goes on behind the broken edge. From a bridge you see the river.
-    if (surf == 1) discard;
-    if (surf != 2) c = mix(vec3(0.27, 0.22, 0.265), DEEP, clamp(float(d) / 74.0, 0.0, 1.0));
-    else if (d < 34) c *= 0.62;
+  // Beside a hole the asphalt hangs over: under it one looks into the hole. A bridge just breaks off, and one sees the water.
+  if (surf == 1 && edge >= 0 && edge < 4 && d > 4 && int(3.0 * grain(0, wy, 1, 4, float(uOrigin.x > 0))) > edge) discard;
+  if (surf < 10 && surf != 1 && edge >= 0 && edge < 12 && d > 8) {
+    float in_ = -wall(float(d), wy, beyond ? 1.0 : 0.0) - float(edge);
+    if (in_ > 0.0) c = pit(wx, wy, float(d), in_ > 9.0 ? 9.0 : 9.0 - in_, beyond, beyond, stage, bed, px);
   }
 
   float deep = clamp(float(d - 10) / (stone ? 250.0 : 176.0), 0.0, 1.0);
-  if (surf != 1 && surf != 12 && d > 9) c = mix(c, DEEP, banded(deep * 0.92, 12.0, px));
+  if (surf != 1 && surf != 12 && d > 9) c = mix(c, DEEP, banded(deep * (hollow ? 0.5 : 0.92), 12.0, px));
 
   vec3 lamp = surf == 12 ? vec3(0.0) : lamps(uLamps, gl_FragCoord.xy, px) * (d < 5 ? 1.0 : d < 8 ? 0.7 : surf == 1 ? 0.4 : max(0.0, 0.5 - float(d - 8) * 0.03));
   vec3 lit = c * (uMul + lamp * (d < -8 ? 0.85 : 1.2)) + uAdd * (d > 8 ? 0.35 : 1.0);

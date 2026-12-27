@@ -8,14 +8,15 @@ import { BicyclePhysics, createPose } from '../src/physics/BicyclePhysics.ts';
 import { SammyAnimator } from '../src/player/Animation.ts';
 import { Autopilot } from '../src/player/Autopilot.ts';
 import { Leap } from '../src/player/Leap.ts';
+import { Plunge } from '../src/player/Plunge.ts';
 import { RideCourse } from '../src/rideout/Course.ts';
 import { evening } from '../src/rideout/Evening.ts';
 import { Flecks } from '../src/rideout/view/Flecks.ts';
 import { Lens } from '../src/rideout/view/Lens.ts';
 import { SammyArt } from '../src/player/SammyArt.ts';
+import { counted, countdown } from '../src/ui/Motion.ts';
 import { waterOf } from '../src/world/Track.ts';
 import { NONE, course } from './helpers.ts';
-import { Phone } from './phone.ts';
 import { good } from './riders.ts';
 
 const subject = (speed: number): CameraSubject => ({
@@ -35,10 +36,10 @@ const ride = (speed: number, fps: number, pace = 1, seconds = 6): number => {
 };
 
 const out: Smear = { stepX: 0, stepY: 0, reach: 0 };
-const length = (cam: CameraRig, pace = 1, parallax = 1, share = 1, road = true): number => {
+const length = (cam: CameraRig, pace = 1, parallax = 1, road = true): number => {
   const blur = new MotionBlur();
   blur.open(cam, pace, 1);
-  return blur.smear(parallax, share, out, road) ? out.reach * 2 * Math.max(Math.abs(out.stepX), Math.abs(out.stepY)) : 0;
+  return blur.smear(parallax, out, road) ? out.reach * 2 * Math.max(Math.abs(out.stepX), Math.abs(out.stepY)) : 0;
 };
 
 describe('motion blur', () => {
@@ -54,24 +55,13 @@ describe('motion blur', () => {
     expect(ride(36, 60)).toBeGreaterThan(ride(28, 60));
   });
 
-  it('leaves the houses alone up to 125 km/h, so that every sign can be read, and takes them along by and by when he is faster', () => {
+  it('leaves whatever stands beside the road alone at any speed: houses, people and lamps are one picture, and every sign can be read', () => {
     const cam = new CameraRig();
     const long = (kmh: number, road: boolean, parallax = 1): number => {
       cam.vx = (kmh / 3.6) * PPM;
-      return length(cam, 1, parallax, 1, road);
+      return length(cam, 1, parallax, road);
     };
-    for (let v = 40; v <= 125; v += 5) for (const layer of [0.25, 0.55, 1]) expect(long(v, false, layer), `${v} km/h`).toBe(0);
-    let was = 0;
-    for (let v = 130; v <= 200; v += 5) {
-      const now = long(v, false);
-      expect(now, `${v} km/h`).toBeGreaterThanOrEqual(was);
-      expect(now - was, `${v} km/h`).toBeLessThan(2.1);
-      expect(now, `${v} km/h`).toBeLessThan(long(v, true));
-      was = now;
-    }
-    // At 150 no longer than the stroke of a letter is wide, and torn away only at the very end.
-    expect(long(150, false)).toBeLessThan(2.5);
-    expect(was).toBeGreaterThan(8);
+    for (let v = 40; v <= 200; v += 5) for (const layer of [0.25, 0.55, 1]) expect(long(v, false, layer), `${v} km/h`).toBe(0);
     // The road and what passes close to the lens say all the while how fast he is.
     expect(long(110, true)).toBeGreaterThan(3.5);
     expect(long(110, false, 1.15)).toBeGreaterThan(3.5);
@@ -151,7 +141,7 @@ describe('motion blur', () => {
       const blur = new MotionBlur();
       blur.open(slow, 1, 1);
       for (let i = 0; i < Math.round(seconds * fps); i++) blur.open(fast, 1, 1 / fps);
-      return blur.smear(1, 1, out, true) ? out.reach * 2 : 0;
+      return blur.smear(1, out, true) ? out.reach * 2 : 0;
     };
     const full = after(60, 2);
     expect(after(60, 1 / 60)).toBeLessThan(2);
@@ -165,18 +155,16 @@ describe('motion blur', () => {
     const blur = new MotionBlur();
     blur.open(cam, 1, 1);
     blur.open(cam, 0, 1 / 60);
-    expect(blur.smear(1, 1, out, true)).toBe(false);
+    expect(blur.smear(1, out, true)).toBe(false);
   });
 
-  it('smears far layers less, and nothing at all when it is switched off', () => {
+  it('smears nothing at all when it is switched off', () => {
     const cam = new CameraRig();
     cam.vx = 32 * PPM;
-    expect(length(cam, 1, 0.55)).toBeCloseTo(length(cam) * 0.55, 3);
-    expect(length(cam, 1, 0.06)).toBe(0);
     const blur = new MotionBlur();
     blur.on = false;
     blur.open(cam, 1, 1);
-    expect(blur.smear(1, 1, out, true)).toBe(false);
+    expect(blur.smear(1, out, true)).toBe(false);
   });
 });
 
@@ -354,36 +342,56 @@ describe('a fall', () => {
     expect(dips).toBeGreaterThan(90);
   });
 
-  it('into a pit or the bay is over before he has dropped out of the picture', () => {
-    for (const [w, h] of [[390, 700], [360, 640], [700, 390]] as const) {
-      const phone = new Phone(w, h);
-      const { session: s, camera } = phone;
-      // As the game holds the camera sideways.
-      if (w > h) Object.assign(camera, { anchorY: 0.66, floor: 4.4 });
-      phone.store.data.rides = 20;
-      phone.begin(7920);
+  it('into any hole is a drop out of sight, never in front of the earth, and he is back on the road within 1.1 seconds', () => {
+    const met: Record<string, number> = {};
+    for (const [seed, stage] of [[7920, 0], [20, 9], [5, 1], [17, 8], [17, 6]] as const) {
+      const s = new Session();
+      // A ride that stays in one neighborhood for ever has no holes: they come at a certain part of its length.
+      s.start({ mode: 'endless', seed, stage, stay: false, intro: false, auto: false, best: 0 });
+      const { bike, track } = s;
+      const plunge = new Plunge();
+      const pose = createPose();
       const thumb = good();
-      const met = new Set<number>();
-      let [falls, gone, longest] = [0, 0, 0];
-      for (let t = 0; t < 180; t += 1 / 60) {
+      const seen = new Set<number>();
+      for (let t = 0; t < 120; t += 1 / 60) {
         s.helmets = GAME.helmets;
-        const { bike, track } = s;
         const hole = track.warned(bike.cx);
-        // Comes to every one of them much too slowly.
-        if (hole && hole.data !== 2 && hole.x0 - bike.cx < 25 && !met.has(hole.x0)) {
-          met.add(hole.x0);
-          bike.spawn(track, hole.x0 - 22, 8);
+        // Comes to every one of them much too slowly, now a little more and now a little less.
+        if (hole && hole.data < 2 && hole.x0 - bike.cx < 25 && !seen.has(hole.x0)) {
+          seen.add(hole.x0);
+          bike.spawn(track, hole.x0 - 22, 7 + (seen.size % 3) * 3);
         }
         s.input.dive = !hole && thumb(s);
-        phone.picture();
-        const down = s.phase === 'down' && track.ground.isGap(bike.cx);
-        if (down && bike.crashTime < 1 / 50) falls++;
-        gone = down && bike.cy + 0.6 < camera.bottom ? gone + 1 / 60 : 0;
-        longest = Math.max(longest, gone);
+        s.step();
+        s.step();
+        bike.pose(1, pose);
+        plunge.update(s, pose, false, 1 / 60);
+        if (s.phase !== 'down' || !plunge.hole) continue;
+        const { deep, floor, gone, hole: { x1, y1 } } = plunge;
+        const at = `${deep} at ${x1.toFixed(0)} m, ${bike.crashTime.toFixed(2)} s`;
+        // As far below the edge as he is long, he has given way to the wall, for he lies beside his bicycle.
+        if (pose.cy < y1 - 3.2) expect(x1 - pose.cx, at).toBeGreaterThan(2.2);
+        if (gone > 0) expect(pose.cy, at).toBeLessThan(floor - 3);
+        if (bike.crashTime > 0.42) expect(gone, at).toBeGreaterThan(0);
+        if (bike.crashTime < 0.42 && gone > 0) met[deep] = (met[deep] ?? 0) + 1;
       }
-      expect(falls, `${w} × ${h}`).toBeGreaterThan(3);
-      expect(longest, `${w} × ${h}`).toBeLessThan(0.1);
     }
+    expect(Object.keys(met).sort()).toEqual(['bay', 'cut', 'pit']);
+
+    // From down there he is thrown out over the edge, and only above it does he go forward.
+    const leap = new Leap();
+    leap.start(100, -8, 106, 1.2, true, 2);
+    const pose = createPose();
+    let [last, t] = [100, 0];
+    for (; leap.on; t += 1 / 60) {
+      leap.update(1 / 60);
+      Object.assign(pose, { cx: 106, cy: 1.2 });
+      leap.apply(pose, () => 0);
+      if (leap.on && pose.cy < 1.5 && t < 0.2) expect(pose.cx).toBeCloseTo(100, 1);
+      expect(pose.cx).toBeGreaterThanOrEqual(last - 1e-6);
+      last = pose.cx;
+    }
+    expect(GAME.holeSeconds + t).toBeLessThan(1.12);
   });
 
   it('leads back onto the road without a jump in the picture', () => {
@@ -417,8 +425,28 @@ describe('the star of a blow', () => {
       lens.aim();
       for (const [x, z] of [[-2.5, 4.4], [0.3, 5.2], [3.1, 6.6]] as const) {
         const far = at + 7;
-        expect(lens.X(lens.across(x, at + z, far), far)).toBeCloseTo(lens.X(x, at + z), 6);
+        const seen = lens.behind(lens.X(x, at + z), lens.Y(1.5, at + z), far);
+        expect(lens.X(seen.x, far)).toBeCloseTo(lens.X(x, at + z), 6);
+        expect(lens.Y(seen.y, far)).toBeCloseTo(lens.Y(1.5, at + z), 6);
       }
+    }
+  });
+});
+
+describe('The board at the river', () => {
+  it('counts down to his place, never past it, and is there before anybody gets impatient', () => {
+    for (let place = 1; place <= 12; place++) {
+      let last = 13;
+      for (let t = -0.1; t < 1; t += 1 / 60) {
+        const now = countdown(place, t);
+        expect(now).toBeGreaterThanOrEqual(place);
+        expect(now).toBeLessThanOrEqual(last);
+        // The number of its tiles does not change.
+        expect(String(now).length).toBe(String(place).length);
+        if (t >= counted(place) + 1e-6) expect(now).toBe(place);
+        last = now;
+      }
+      expect(counted(place)).toBeLessThan(0.4);
     }
   });
 });

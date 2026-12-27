@@ -5,12 +5,13 @@ import { cityEast, cityHill, cityWest, ferryBuilding, hills, quay } from './bayb
 import { causeway, crane, harp, island, stacks } from './baybridge/Harbour.ts';
 import { drawPeople } from './baybridge/People.ts';
 import { lamp, pier, tower } from './baybridge/Tower.ts';
+import { drawPier } from './Piers.ts';
 import type { Pack } from './Pack.ts';
 
 export const drawBayBridge = (atlas: Atlas): void => {
   const t = tower();
   atlas.add('bb-tower', t.bmp, t.ax, t.ay);
-  atlas.add('bb-tower-pier', pier());
+  drawPier(atlas, 'bb-tower', pier(), 0x858ba2);
   atlas.add('bb-lamp', lamp());
   atlas.add('bb-hills', hills(), 0);
   atlas.add('bb-city-west', cityWest(), 0);

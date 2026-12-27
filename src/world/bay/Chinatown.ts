@@ -1,7 +1,7 @@
 import { LANTERN_SIZES, RAILS, WET } from '../../art/bay/chinatown/Sights.ts';
 import { mix } from '../../art/Bitmap.ts';
 import { GREEN, PEOPLE, type Place } from './Place.ts';
-import { LAP, PPM, type View } from './View.ts';
+import { PPM, type View } from './View.ts';
 
 /**
  * Metres into the place. The parade dragon of `Moments` has the street to itself from 130 to 300, and in a ride that
@@ -172,7 +172,7 @@ export const CHINATOWN: Place = {
     propChance: 0.62, people: PEOPLE, crowd: 0.7,
     parked: [['scooter', 3], ['van-2', 1], ['car-sf-0', 1.5], ['car-sf-1', 1], ['car-sf-2', 1], ['car-vintage-1', 1]], parkedChance: 0.1,
     critters: [['pigeon', 4], ['cat', 3]],
-    front: { what: 'fg-lanterns', every: 130 }, overhead: 'lanterns',
+    front: { what: 'fg-lanterns', every: 260 }, overhead: 'lanterns',
     drift: 0, driftColors: [0xf04444], street: 'GRANT AV', deck: [0xb56b5c, 0x9a5850],
   },
   hour: {
@@ -216,15 +216,13 @@ export const CHINATOWN: Place = {
       });
     },
     road(v) {
-      // It climbs at its own pace, a little slower than anybody who lets go of the brakes.
-      const lap = Number.isFinite(v.leg.plan) ? 0 : Math.max(0, Math.floor(v.into / LAP)) * LAP;
-      const ahead = v.into - lap - CABLE_CAR;
-      if (ahead < -120 || ahead > 70) return;
-      const x = v.at(lap + CABLE_CAR + ahead * 0.45);
-      const k = v.air.lamps;
-      for (const i of [-34, 0, 34]) v.r.lights.round(v.X(x + i), v.road(x + i, 48), 44, 0xffd49a, 0.62 * k);
-      v.r.lights.cone(v.X(x + 52), v.road(x + 52, 38), 70, 24 + v.slope(x) * -70, 4, 24, 0xffe2b0, 0.6 * k, true);
-      v.vehicle('cable-car', x);
+      v.sights([['', CABLE_CAR]], 1500, (_, want) => {
+        const x = v.cableCar(want, 44);
+        if (Number.isNaN(x)) return;
+        const k = v.air.lamps;
+        for (const i of [-34, 0, 34]) v.r.lights.round(v.X(x + i), v.road(x + i, 48), 44, 0xffd49a, 0.62 * k);
+        v.r.lights.cone(v.X(x + 52), v.road(x + 52, 38), 70, 24 + v.slope(x) * -70, 4, 24, 0xffe2b0, 0.6 * k, true);
+      });
     },
   },
 };

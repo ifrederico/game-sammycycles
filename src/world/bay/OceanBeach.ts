@@ -34,7 +34,7 @@ const OYSTERS = 400;
 const NEAR_IT = 60;
 /** The bird rocks are further out: they come into the picture first and stay longer. */
 const ROCKS = -42;
-const TRAMS = [['streetcar-cream', 230], ['streetcar-green-left', 590]] as const;
+const TRAMS = [['cream', 230], ['green', 590]] as const;
 
 /** One plane, laid out anew for every picture. */
 class Plane {
@@ -219,7 +219,7 @@ const sea = (v: View): void => {
   });
 
   // A freighter, and glints on the far water.
-  plane.along(0.015, 5200, 60, 0x5f1, (px) => {
+  plane.along(0.015, 9000, 60, 0x5f1, (px) => {
     b.pen().above().fog(0.42).alpha(show);
     plane.put(v.s('ob-freighter'), px, plane.row(0.02) + 1);
     v.hear('foghorn', v.left + px, 23, 33);
@@ -268,14 +268,19 @@ const waves = (v: View, from: number, to: number): void => {
       const k = Math.min(BREAKER.length - 1, Math.floor(((u - 0.42) / 0.3) * BREAKER.length));
       plane.line(`ob-breaker-${k}-${f}`, q, shift, y);
       if (k > 0) rider(v, wave, q, shift, y - (BREAKER[k]! >> 1) + 1, (u - 0.52) / 0.24);
-    } else plane.line(`ob-bore-${Math.min(BORE.length - 1, Math.floor(((u - 0.76) / 0.24) * BORE.length))}-${f}`, q, shift, y);
+    } else {
+      // Behind the white water its foam lies on the sea, drawn out into lace.
+      const back = q - 0.022;
+      plane.line(`ob-lace-${mod(wave, FRAMES)}`, back, shift + time * 5, plane.row(back));
+      plane.line(`ob-bore-${Math.min(BORE.length - 1, Math.floor(((u - 0.76) / 0.24) * BORE.length))}-${f}`, q, shift, y);
+    }
   }
 };
 
 /** Somebody on the green shoulder of every second wave, away from the white water, until it closes. One shoulder in three is taken. */
 const rider = (v: View, wave: number, q: number, shift: number, y: number, t: number): void => {
-  // They get up out of the foam and go down in it.
-  const up = plane.show * smoothstep(0, 0.14, t) * (1 - smoothstep(0.84, 0.97, t));
+  // They come up out of the foam and go down in it, and are never seen through.
+  const up = smoothstep(0, 0.14, t) * (1 - smoothstep(0.84, 0.97, t));
   if (mod(wave, 2) || up < 0.01) return;
   const { b } = v;
   const p = speed(q);
@@ -285,9 +290,11 @@ const rider = (v: View, wave: number, q: number, shift: number, y: number, t: nu
     if (hash2(k, wave) % 3) continue;
     const px = plane.col(q, k * PIECE + along);
     if (!plane.free(px + 12, y)) continue;
-    b.pen().above().ink(SEA.foam, up).rect(px - 17, y - 1, 11, 1);
+    b.pen().above().ink(SEA.foam, plane.show).rect(px - 17, y - 1, 11, 1);
     b.rect(px - 14, y, 9, 1);
-    b.pen().above().fog(0.04).alpha(up).sprite(v.s(v.frame('ob-ride', 2, 2)), px, y);
+    const s = v.s(v.frame('ob-ride', 2, 2));
+    const rows = Math.round(s.h * up);
+    b.pen().above().fog(0.04).alpha(plane.show).part(s, px - s.ax, y + s.h - s.ay - rows, 0, 0, s.w, rows);
   }
 };
 
@@ -465,7 +472,7 @@ const fogBank = (v: View): void => {
 
 /** The line ends here: one car comes, one goes. Both are slower than Sammy. */
 const trams = (v: View): void => {
-  v.sights(TRAMS, 640, (name, x) => v.vehicle(name, x + Math.round((v.rider * PPM - x) * (name.endsWith('-left') ? -0.3 : 0.4))));
+  v.sights(TRAMS, 1500, (coat, x) => v.tram(coat, x, coat === 'cream' ? 60 : -60));
 };
 
 /** Ocean Beach: rows of pastel houses, sand on the road, and the Pacific. */
@@ -483,7 +490,7 @@ export const OCEAN_BEACH: Place = {
     name: 'MORNING',
     sky: [0x4a9ed6, 0x70b8df, 0xa2d4e6, 0xd6ecea, 0xfcf2d8],
     light: [1.07, 1.04, 0.99], lift: [0.01, 0.015, 0.03], haze: 0xcbe3e8, fog: [0.5, 0.36, 0.17, 0.03],
-    sun: [0.82, 0.32, 13, 0.5], sunColor: 0xfffbe6, halo: 0xfff3cf, moon: [0.2, 0.2, 8, 0], stars: 0,
+    sun: [0.69, 0.42, 13, 0.5], sunColor: 0xfffbe6, halo: 0xfff3cf, moon: [0.2, 0.2, 8, 0], stars: 0,
     windows: 0.03, neon: 0.2, lamps: 0, water: 0x4d7ea0, glint: 0xffffff, sparkle: 0.6,
     cloud: [1.02, 1.01, 1.0], clouds: 0.7, hero: [1.05, 1.03, 1.0], rim: [0.03, 0.03, 0.02], night: 0, ground: [100, 18, 8],
   },
@@ -491,6 +498,6 @@ export const OCEAN_BEACH: Place = {
   weather: { clear: 6, fog: 4, wind: 2 },
   strewn: { leaves: 0.05, scraps: 0.02, leaf: GREEN, scrap: PAPER },
   water: 'sea',
-  cars: ['ride-camper', 'ride-bug', 'ride-convertible'],
+  cars: ['ride-camper-b', 'ride-bug-b', 'ride-convertible'],
   scenery: { sky: fogBank, back: sea, mid: sights, road: trams },
 };

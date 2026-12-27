@@ -19,6 +19,9 @@ const BABY: Ramp = [0x2d4f86, 0x4b7dba, 0x72abe2, 0xa3cdf2, 0xdbeffb];
 const WOOD: Ramp = [0x5c3428, 0x8a5232, 0xb87a42, 0xd9a160, 0xf3cd8e];
 const FOREST: Ramp = [0x173f3e, 0x215f55, 0x308570, 0x58aa8c, 0x9fd6b4];
 const ROSE: Ramp = [0x8c2f5c, 0xc84c80, 0xf0719f, 0xf99dbb, 0xffd0dc];
+const BUTTER: Ramp = [0x8a5a2e, 0xc98f3a, 0xf0c04c, 0xf9d87e, 0xfff0c2];
+/** The same car in other colours has a letter behind its name. */
+const COATS = ['', '-b', '-c'] as const;
 const CLARET: Ramp = [0x5f1f33, 0x98303b, 0xd24545, 0xea7a68, 0xf9b49a];
 
 /** The glasshouse of the shared outline, in two panes. */
@@ -86,8 +89,7 @@ const woody = (atlas: Atlas): void => {
 };
 
 /** A camper van in two colours, the line between them running down to its nose. */
-const camper = (atlas: Atlas): void => {
-  const t = CORAL;
+const camper = (atlas: Atlas, name: string, t: Ramp): void => {
   const b = shell(TAXI_SHELL, t);
   crownOf(b, (x) => (x < 46 ? 12 : 12 - (x - 46) * 0.32), BONE, t);
   for (let x = 2; x < 61; x++) over(b, x, Math.ceil(x < 46 ? 12 : 12 - (x - 46) * 0.32) - 1, 1, 1, CHROME[4]);
@@ -109,12 +111,11 @@ const camper = (atlas: Atlas): void => {
   // The roof that folds up at night.
   b.hline(25, 0, 18, INK).hline(24, 1, 20, INK).hline(24, 2, 20, INK).hline(25, 1, 18, C.paper);
   for (let x = 25; x < 43; x += 4) b.hline(x, 1, 2, CORAL[2]);
-  atlas.add('ride-camper', b);
+  atlas.add(name, b);
 };
 
 /** The round little one: four fat wings around a dome. */
-const bug = (atlas: Atlas): void => {
-  const t = BABY;
+const bug = (atlas: Atlas, name: string, t: Ramp): void => {
   const b = shell(TAXI_SHELL, t);
   over(b, 21, 3, 22, 2, CHROME[1]);
   // Wings stand off the body in a lighter tone, with a dark line where they meet it.
@@ -141,7 +142,7 @@ const bug = (atlas: Atlas): void => {
   inkRim(b);
   // A rack with one suitcase.
   b.rect(28, 0, 11, 3, INK).rect(29, 1, 9, 1, WOOD[3]).dot(33, 1, C.paper).hline(24, 2, 19, INK);
-  atlas.add('ride-bug', b);
+  atlas.add(name, b);
 };
 
 /** Long, low and polished for a slow Sunday. */
@@ -272,5 +273,8 @@ const convertible = (atlas: Atlas): void => {
 };
 
 export const drawRides = (atlas: Atlas): void => {
-  for (const draw of [woody, camper, bug, lowrider, mail, cab, pickup, convertible]) draw(atlas);
+  for (const draw of [woody, lowrider, mail, cab, pickup, convertible]) draw(atlas);
+  // A town that loves these two has them in every colour.
+  for (const [i, t] of [CORAL, AQUA, FOREST].entries()) camper(atlas, `ride-camper${COATS[i]}`, t);
+  for (const [i, t] of [BABY, BUTTER, ROSE].entries()) bug(atlas, `ride-bug${COATS[i]}`, t);
 };

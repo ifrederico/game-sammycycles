@@ -38,14 +38,26 @@ describe('fog', () => {
     expect(dry.rects).toHaveLength(0);
   });
 
+  it('drifts between the layers at the height of the street, not along the top of the picture', () => {
+    const rows: number[] = [];
+    const batch = { pen: () => batch, ink: () => batch, glow: () => batch, sprite: (_: unknown, _x: number, y: number) => { rows.push(y); return batch; } };
+    const mid = { ix: 900, parallax: 0.55, X: (wx: number) => wx - 900, Y: (wy: number) => 700 - wy };
+    new Mist(atlas).banks({ viewW: 640, batch, layers: { mid } } as unknown as Renderer, 'mid', new Atmosphere(), 0.72, 3, () => 120, 40);
+    expect(rows.length).toBeGreaterThan(5);
+    for (const y of rows) {
+      expect(y).toBeLessThanOrEqual(700 - 120);
+      expect(y).toBeGreaterThan(700 - 120 - 60);
+    }
+  });
+
   it('never ends in a wall of fog beside a hole in the road', () => {
     const mist = new Mist(atlas);
     const air = new Atmosphere();
     let holes = 0;
     for (const [stage, seed] of [[8, 22], [9, 10], [8, 1]] as const) {
       const s = new Session();
-      s.start({ mode: 'endless', seed, stage, stay: true, intro: false, auto: false, best: 0 });
-      s.gen.update(600, true);
+      s.start({ mode: 'endless', seed, stage, stay: false, intro: false, auto: false, best: 0 });
+      s.gen.update(700, true);
       for (const gap of s.track.features.filter((f) => f.kind === 'gap' && f.x0 > 40)) {
         holes++;
         const from = Math.round((gap.x0 - 30) * PPM);

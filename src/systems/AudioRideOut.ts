@@ -14,8 +14,8 @@ export interface CrewKit {
   /** Plays something once, `later` seconds from now: `side` -1 left to 1 right, `near` 1 beside Sammy to 0 far away. Without `take` they come in turn. */
   from(name: string, volume: number, rate: number, side: number, near: number, take?: number, later?: number): { stop(): void } | null | void;
   play(name: string, volume?: number, rate?: number, later?: number): void;
-  /** The next note up, or down, on the beat of the song. */
-  climb(step: number): void;
+  /** The note of a place, on the beat of the song: he has it now, or it is all that is left to him. */
+  climb(place: number, won: boolean): void;
   /** Something with a run-up: what comes `lead` seconds into it lands on a beat, and rings for `hold`. */
   swell(name: string, lead: number, hold: number): void;
   /** Everybody else makes room for so many seconds: something is about to happen. */
@@ -50,6 +50,11 @@ const AIR: Readonly<Record<SectionId, Partial<Record<AmbienceId, number>>>> = {
   sunset: { city: 0.45, river: 0.75 },
 };
 const LAYERS = ['city', 'park', 'river', 'crowd'] as const;
+/** How many more people there are at the river, and from how many metres on one hears them. */
+const CHEERS = 1.5;
+export const LAST_STRETCH = 150;
+/** So many of them shout as he comes past, one after the other. */
+const SHOUTS = 3;
 /** Metres before and after the border over which one part fades into the next. */
 const BLEND = 40;
 /** Seconds into the big chord of the whole block at which it lands, and for how long everybody in the band plays then. */
@@ -127,7 +132,7 @@ export class RideOutSound {
   /** What the ride sounds like, for the engine. */
   readonly ride: RideSound = {
     riding: false, alone: false, speed: 0, danger: 0, grounded: true, push: 0, crank: 0, air: 0, boosting: false, multiplier: 1, under: false, rain: 0, paused: false, energy: 0,
-    x: 0, height: 0, vy: 0, airTime: 0, surface: 'street', wet: 0, snow: 0,
+    x: 0, height: 0, vy: 0, airTime: 0, feat: false, ahead: Infinity, surface: 'street', wet: 0, snow: 0,
   };
   /** How loud each of the background noises is, by where Sammy is. */
   readonly air: Partial<Record<AmbienceId, number>> = {};
@@ -172,8 +177,9 @@ export class RideOutSound {
   private arm = 0;
   /** What the others have been struck by, whether that was Sammy, and how far they have got with it: `n` sounds so far, `lies` seconds until the bicycle does. */
   private readonly taken = new Map<RiderId, { by: WeaponId | null; his: boolean; loud: number; t: number; x: number; on: boolean; next: number; n: number; lies: number }>();
-  /** The last bit has been rung in. */
+  /** The last bit has been rung in, and how many have shouted there. */
   private rung = false;
+  private shouts = 0;
   /** What the band wants to know, how long nobody has been near him, and how much longer all of them play. */
   private readonly moment: Moment = { waits: true, down: false, lost: false, leads: false, all: false, bright: false };
   private lonely = 0;
@@ -184,7 +190,7 @@ export class RideOutSound {
       ...kit,
       from: (name, volume, rate, side, near, take, later) => (this.room(name, near, take, later) ? kit.from(name, volume, rate, side, near, take, later) : null),
       play: (name, volume, rate, later) => void (this.room(name, 1, undefined, later) && kit.play(name, volume, rate, later)),
-      climb: (step) => void (this.room('ro-place') && kit.climb(step)),
+      climb: (place, won) => void (this.room('ro-place') && kit.climb(place, won)),
       swell: (name, lead, hold) => void (this.room(name) && kit.swell(name, lead, hold)),
     };
   }
@@ -226,6 +232,7 @@ export class RideOutSound {
     ride.wet = moodOf(scene.evening.n, scene.evening.seed) === 'rain' ? 1 : 0;
     ride.surface = boards ? 'ramp' : 'street';
     ride.x = sammy.z;
+    ride.ahead = phase === 'ride' ? course.length - sammy.z : Infinity;
     // Right behind him the wind is in both ears, and between the trees there is more of it.
     ride.air = clamp01(0.7 + sammy.y * 0.3 + (sammy.boosting ? 0.25 : 0)) + (part.id === 'park' ? 0.2 : 0);
     this.scrape = !paused && ride.riding && !up ? clamp01((sammy.wheel - 0.76) / 0.2) * clamp01(sammy.v / 9) : 0;
@@ -234,7 +241,7 @@ export class RideOutSound {
     // road. The tune steps forward for the first bars, against the sun, in a sprint, and for whoever is up on one wheel.
     let gap = Infinity;
     for (const o of scene.rivals) if (o.z > sammy.z) gap = Math.min(gap, o.z - sammy.z);
-    this.lonely = phase !== 'ride' || scene.place <= scene.evening.needs || gap < LOST.near ? 0 : gap > LOST.far || this.lonely > LOST.after ? this.lonely + dt : 0;
+    this.lonely = phase !== 'ride' || scene.place <= Math.max(1, scene.evening.needs) || gap < LOST.near ? 0 : gap > LOST.far || this.lonely > LOST.after ? this.lonely + dt : 0;
     this.together -= dt;
     // Everybody is at his place on the first beat after the red light.
     moment.waits = phase === 'wait' ? scene.t < -0.3 : phase === 'over';
@@ -253,6 +260,11 @@ export class RideOutSound {
       }
       air[id] = v;
     }
+    // They stand along the last metres, and one hears them from afar.
+    const last = clamp01(1 - ride.ahead / LAST_STRETCH), n = Math.floor(last * (SHOUTS + 1));
+    air.crowd! += CHEERS * last;
+    if (n > this.shouts) this.kit.from('ro-cheer', 0.45 + 0.15 * n, 1, n % 2 ? -0.7 : 0.7, 0.9);
+    this.shouts = n;
     this.clock += dt;
     this.slap = '';
     for (const [k, n] of this.tired) this.tired.set(k, damp(n, 0, 1 / TIRED.for, dt));
@@ -280,7 +292,7 @@ export class RideOutSound {
     this.behind = phase === 'ride' && scene.place > this.rank ? this.behind + dt : 0;
     if (this.behind > 1.2) {
       this.rank = scene.place;
-      this.kit.climb(-1);
+      this.kit.climb(this.rank, false);
     }
     if (phase === 'wait') this.toasts = 0;
     if (scene.t < SORTS) this.rank = scene.place;
@@ -526,7 +538,7 @@ export class RideOutSound {
       case 'place':
         if (h.now >= this.rank || (scene.t > 0 && scene.t < SORTS)) break;
         this.rank = h.now;
-        kit.climb(1);
+        kit.climb(this.rank, true);
         break;
     }
   }

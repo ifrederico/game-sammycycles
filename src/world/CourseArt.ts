@@ -104,8 +104,11 @@ export class CourseArt {
           }
           else if (g.data === 1 && !dry) surf = 11;
           else if (g.data === 0) {
+            // How far this column is from the near edge, and how wide the hole is: the ground shader breaks its walls out of the earth.
             surf = 10;
-            row = l.Y(Math.round(lerp(g.y0, g.y1, (x - g.x0) / (g.x1 - g.x0)) * PPM)) + 3;
+            row = l.Y(Math.round(lerp(g.y0, g.y1, (x - g.x0) / (g.x1 - g.x0)) * PPM));
+            edge = (x - g.x0) * PPM;
+            half = (g.x1 - g.x0) * PPM;
           } else {
             // Water: how far the bank is and how wide the water shape its bed.
             const water = l.Y(Math.round(waterOf(g) * PPM));
@@ -128,7 +131,8 @@ export class CourseArt {
         } else if (g.data !== 3) {
           const from = Math.abs(x < g.x0 ? g.x0 - x : x - g.x1) * PPM;
           // Nothing breaks off at a pond, and the city stands on cut stone wherever it meets a river.
-          if (g.data === 0 || !dry) edge = from;
+          // 200 more on the far side of it, which has the light.
+          if (g.data === 0 || !dry) edge = x < g.x0 ? from : 200 + from;
           else if (!pond && from < QUAY) edge = x < g.x0 ? -1 - from : -101 - from;
         }
       }
@@ -158,7 +162,7 @@ export class CourseArt {
 
   // ------------------------------------------------------------------ behind the road
 
-  drawBehind(r: Renderer, air: Atmosphere, s: Session, time: number): void {
+  drawBehind(r: Renderer, air: Atmosphere, s: Session): void {
     const l = r.layers.street;
     for (const f of s.track.features) {
       if (!this.visible(r, l, f.x0 - 8, f.x1 + 8, 120)) continue;
@@ -167,7 +171,6 @@ export class CourseArt {
       if (f.kind === 'roof') this.roofWalls(r, l, f, stage);
       else if (f.kind === 'tower') this.tower(r, l, f, stage, air.fog[3]! + 0.04);
       else if (f.kind === 'cable') this.cable(r, l, f, false);
-      else if (f.kind === 'loop' && f.loop) this.loop(r, l, f.loop, air, time);
     }
     r.batch.pen();
   }
@@ -218,10 +221,12 @@ export class CourseArt {
     let x = x0 + 4;
     let i = 0;
     b.pen();
+    // Up to four such roofs stand in a row, 20 metres from one to the next, with two shops below each. The whole row goes through the list once, so no shop comes twice.
+    const first = Math.round(f.x0 / 20) * 2;
     while (x < x1 - 40) {
       const h = hash2(f.seed, i);
-      // Steps through the list, so no shop has a twin next door.
-      const s = this.s(names[(f.seed + i++ * 2 + Math.floor(i / names.length)) % names.length]!);
+      const s = i < 2 ? this.s(names[(first + i) % names.length]!) : undefined;
+      i++;
       if (!s || x + s.w > x1 - 2) {
         // What is left over gets posters and a side door.
         const wall = this.s('lot-wall');
@@ -264,12 +269,8 @@ export class CourseArt {
   }
 
   bridgeTower(r: Renderer, x: number, deck: number, name: string): void {
-    const b = r.batch;
     const s = this.s(name);
-    const pier = this.s(`${name}-pier`);
-    if (!s || x < -90 || x > r.viewW + 90) return;
-    b.sprite(s, x, deck);
-    if (pier) for (let y = deck + (s.h - s.ay); y < r.viewH + 4; y += pier.h) b.part(pier, x - Math.floor(pier.w / 2), y, 0, 0, pier.w, pier.h);
+    if (s && x > -90 && x < r.viewW + 90) r.batch.sprite(s, x, deck);
   }
 
   private cable(r: Renderer, l: Layer, f: Feature, front: boolean): void {
@@ -292,15 +293,16 @@ export class CourseArt {
     });
   }
 
+  /** It stands on the road itself: it leaves the asphalt where he rides in, and comes down on it again a little further on, where he rides out. */
   private loop(r: Renderer, l: Layer, lp: LoopTrack, air: Atmosphere, time: number): void {
     const b = r.batch;
     const n = 72;
     const neon = lp.style === CHINATOWN;
-    const rim = lp.r + 0.12;
-    const at = (a: number, rad: number): [number, number] => [
-      l.X((lp.x + (lp.drift * a) / TAU + rad * Math.sin(a)) * PPM),
-      l.Y((lp.y + lp.r - rad * Math.cos(a)) * PPM),
-    ];
+    // Paper thin at both ends, so that a wheel would not feel where it begins.
+    const at = (a: number, thick: number): [number, number] => {
+      const rad = lp.r + thick * Math.min(1, a / 0.7, (TAU - a) / 0.7);
+      return [l.X((lp.x + (lp.drift * a) / TAU + rad * Math.sin(a)) * PPM), l.Y((lp.y + lp.r - rad * Math.cos(a)) * PPM)];
+    };
     // Legs of the frame.
     b.pen().ink(R.iron[2]);
     const ground = l.Y(lp.y * PPM + 8);
@@ -312,17 +314,15 @@ export class CourseArt {
     for (let i = 0; i < n; i++) {
       const a0 = (i / n) * TAU;
       const a1 = ((i + 1) / n) * TAU;
-      const [x0, y0] = at(a0, rim + 0.34);
-      const [x1, y1] = at(a1, rim + 0.34);
-      const [x2, y2] = at(a1, rim);
-      const [x3, y3] = at(a0, rim);
+      const [x0, y0] = at(a0, 0.46);
+      const [x1, y1] = at(a1, 0.46);
+      const [x2, y2] = at(a1, 0.12);
+      const [x3, y3] = at(a0, 0.12);
       b.pen().ink(i % 6 === 0 ? R.steel[3] : R.steel[1]);
       b.quad(x0, y0, x1, y1, x2, y2, x3, y3);
-      const [ix, iy] = at(a0, rim);
-      const [jx, jy] = at(a1, rim);
       b.pen().ink(neon ? (((i >> 1) + Math.floor(time * 14)) % 4 === 0 ? C.paper : i % 12 < 6 ? C.pink : C.cyan) : C.cream);
       if (neon) b.glow(0.4 + 0.6 * air.neon);
-      b.line(ix, iy, jx, jy, 2);
+      b.line(x3, y3, x2, y2, 2);
     }
     b.pen();
   }
@@ -348,6 +348,7 @@ export class CourseArt {
         case 'awning': this.awningShop(r, l, f); this.awning(r, l, f, time); break;
         case 'cable': this.cable(r, l, f, true); break;
         case 'sign': this.sign(r, l, f, track); break;
+        case 'loop': this.loop(r, l, f.loop!, air, time); break;
         case 'gap': this.gapEdges(r, l, f, track); break;
         default: break;
       }

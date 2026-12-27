@@ -7,7 +7,7 @@ import { drawLots } from './russianhill/lots.ts';
 export const RUSSIAN_HILL: Pack = {
   houses: HOUSES,
   theme: {
-    houses: Object.keys(HOUSES), whole: 1, styles: [], shops: [], lots: [], roofs: [], open: 0, gaps: 0.02,
+    houses: Object.keys(HOUSES), turns: true, styles: [], shops: [], lots: [], roofs: [], open: 0, gaps: 0.02,
     // Every opening has its place, so that no two of a kind come close together: the bay four times, the crooked street, the only one of its kind, once.
     at: [
       ['rh-lot-view', 60], ['rh-lot-stairs', 110], ['rh-lot-garden', 158], ['rh-lot-climb', 204], ['rh-lot-view', 246], ['rh-lot-crooked', 322],

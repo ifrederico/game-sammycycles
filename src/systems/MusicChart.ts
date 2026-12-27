@@ -388,6 +388,7 @@ export const NOTES = {
   foghorn: [41],
   'cable-bell': [81, 81],
   boom: [36, 40, 43],
+  warm: [44, 48, 52],
   'ro-place': [62, 67, 72, 77, 82, 87],
 } as const;
 
@@ -399,6 +400,8 @@ export const JINGLES: Readonly<Record<string, readonly number[]>> = {
   'postcard': [0, 7, 4],
   'boost': [0, 7, 2],
   'trick': [0, 4, 7],
+  'saved': [7, 0],
+  'looped': [7, 0, 4],
   'trick-double': [0, 4, 7, 2, 9],
   'loop': [7, 0, 4],
   'recover': [7, 0],

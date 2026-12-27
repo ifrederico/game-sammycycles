@@ -101,12 +101,17 @@ const MOODS: Readonly<Record<SectionId, Mood>> = {
     from: 1120, to: 1580, every: 38, beats: { car: 2.4, two: 2, three: 0.6, door: 1.5, barrier: 0.9, bags: 0.6, pothole: 0.5, soft: 0.5, jump: 0.9 }, cars: { taxi: 5, van: 2, truck: 1, bus: 1, sedan: 1 }, soft: ['steam'],
   },
   // A free road into the sun.
-  sunset: { from: 1725, to: 2055, every: 56, beats: { car: 3, two: 0.8, cones: 0.9, bags: 0.4, soft: 0.7, jump: 1.7 }, cars: { taxi: 5, sedan: 2, van: 1, bus: 1, truck: 1 }, soft: ['puddle', 'pigeons'] },
+  sunset: { from: 1725, to: 2000, every: 56, beats: { car: 3, two: 0.8, cones: 0.9, bags: 0.4, soft: 0.7, jump: 1.7 }, cars: { taxi: 5, sedan: 2, van: 1, bus: 1, truck: 1 }, soft: ['puddle', 'pigeons'] },
 };
 /** Metres of road a rider needs behind planks: over the car, down, and a look around. */
 const LANDS = 46;
 /** Share of what lies on the road that is the thing of whoever's evening it is. */
 const HIS = 0.5;
+/**
+ * The last stretch has planks with a cab behind them somewhere here, and a weapon every two or three seconds, so many metres from one to the next, down to the line. Nothing
+ * else is laid that far out: there is always something to want, and a clear road to get there.
+ */
+const LAST = { from: 1880, planks: [2050, 2085], every: [46, 60], to: LENGTH - 30 } as const;
 /** Metres around a weapon where nothing else lies. */
 const FREE = 10;
 /** Height of the eye that looks for what is behind a hill, how far in front of it, and what it has to see of it. */
@@ -134,6 +139,8 @@ export class RideCourse implements Course {
       return y + (high * (1 + Math.cos(Math.PI * u))) / 2;
     }, 0));
     for (const [i, id] of SECTIONS.entries()) this.lay(MOODS[id], r.fork(10 + i));
+    const last = r.fork(4);
+    this.planks('taxi', last.range(...LAST.planks), last.range(-0.6, 0.6), last.int(0, 3));
     this.arm(r.fork(3));
     this.clear();
     this.things.sort((a, b) => a.z - b.z);
@@ -219,6 +226,12 @@ export class RideCourse implements Course {
     this.cars.push({ id, n, x: this.place(z, side, 1.4), z, v: CAR_PACE[id], does });
   }
 
+  /** Planks, and right behind them what he flies over. */
+  private planks(id: CarId, z: number, side: number, n: number): void {
+    this.put('ramp', z, side, 1.5);
+    this.cars.push({ id, n, x: this.place(z, side, 1.5), z: z + over(id), v: 0, does: 'jump' });
+  }
+
   private lay(mood: Mood, r: Rng): void {
     const { wild, special } = this.evening;
     const kinds = Object.keys(mood.beats) as Beat[];
@@ -265,10 +278,7 @@ export class RideCourse implements Course {
       } else if (kind === 'jump') {
         jumps++;
         const at = narrow ? r.range(-0.7, 0.7) : r.range(-0.6, 0.6);
-        // Planks, and right behind them what he flies over.
-        this.put('ramp', z, at, 1.5);
-        const id = narrow ? 'carriage' : r.chance(0.75) ? 'taxi' : 'van';
-        this.cars.push({ id, n, x: this.place(z, at, 1.5), z: z + over(id), v: 0, does: 'jump' });
+        this.planks(narrow ? 'carriage' : r.chance(0.75) ? 'taxi' : 'van', z, at, n);
         z += LANDS - every * 0.6;
       } else if (kind === 'cones') {
         this.put('cone', z, side);
@@ -309,7 +319,7 @@ export class RideCourse implements Course {
       return w;
     };
     const hard = [...this.things];
-    for (let z = r.range(55, 70); z < LENGTH - 90; z += r.range(80, 104)) {
+    for (let z = r.range(55, 70); z < LAST.to; z += z > LAST.from ? r.range(...LAST.every) : r.range(80, 104)) {
       for (let i = 0; i < 12 && hard.some((o) => (o.id === 'ramp' ? z > o.z - FREE && z < o.z + LANDS - 6 : Math.abs(o.z - z) < FREE)); i++) z += 5;
       last = draw();
       this.things.push({ id: 'pick', weapon: last, x: this.place(z, r.sign(), 0.8), z });

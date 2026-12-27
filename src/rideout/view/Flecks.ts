@@ -39,6 +39,8 @@ export interface Fleck {
   end?: number;
   /** Drawn out along the way it moves past the camera, by this many seconds. */
   streak?: number;
+  /** Does not fly by itself but stays with somebody: where that is now. */
+  with?: () => { x: number; y: number; z: number };
 }
 
 /**
@@ -72,6 +74,7 @@ export class Flecks {
   /** First drawing, and drawings per second: 0 = it stays, -1 = once over its life. */
   private readonly first = new Uint8Array(MAX);
   private readonly pace = new Float32Array(MAX);
+  private readonly mate: (Fleck['with'] | null)[] = new Array(MAX).fill(null);
   private seed = 1;
 
   clear(): void {
@@ -120,6 +123,7 @@ export class Flecks {
       this.color[i] = f.colors ? f.colors[Math.floor(this.rnd() * f.colors.length)]! : 0xffffff;
       this.art[i] = f.art?.[0] ? f.art : null;
       this.big[i] = f.big ?? 1;
+      this.mate[i] = f.with ?? null;
       this.first[i] = f.art && f.play !== 'once' ? Math.floor(this.rnd() * f.art.length) : 0;
       this.pace[i] = f.play === 'once' ? -1 : f.play === 'loop' ? 9 : 0;
       // In its place at once: at the end of the row it would be before or behind the wrong rider for one picture.
@@ -147,6 +151,8 @@ export class Flecks {
       this.x[i]! += this.vx[i]! * dt;
       this.y[i]! += this.vy[i]! * dt;
       z[i]! += this.vz[i]! * dt;
+      const mate = this.mate[i]?.();
+      if (mate) [this.x[i], this.y[i], z[i]] = [mate.x, mate.y, mate.z];
       if (this.y[i]! < 0) {
         this.y[i] = 0;
         this.vy[i]! *= -0.35;

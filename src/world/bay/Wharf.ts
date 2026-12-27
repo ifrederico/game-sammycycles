@@ -107,7 +107,7 @@ const pelicans = (v: View): void => {
     const fly = x + (x - middle) * 0.5;
     for (let i = 0; i < 4; i++) {
       const beat = BEATS[(Math.floor(v.time * 6) - i * 2 + 1200) % BEATS.length]!;
-      v.put(`fw-pelican-${beat}`, fly + i * 30, 92 + i * 6 + Math.round(Math.sin(v.time + i * 0.8) * 3), true);
+      v.put(`fw-pelican-${beat}`, fly + i * 41, 92 + i * 6 + Math.round(Math.sin(v.time + i * 0.8) * 3), true);
     }
   });
 };
@@ -273,12 +273,7 @@ const street = (v: View): void => {
 };
 
 /** The first streetcars of the day, older than anybody on them: one goes our way, slower than we do, and one comes towards us. */
-const road = (v: View): void => {
-  const rider = v.rider * PPM;
-  v.sights([['streetcar-cream', 175], ['streetcar-green-left', 590]], 900, (name, x) => {
-    if (v.atlas.has(name)) v.vehicle(name, x + (rider - x) * (name.endsWith('left') ? -0.35 : 0.5));
-  });
-};
+const road = (v: View): void => v.sights([['cream', 175], ['green', 590]] as const, 1500, (coat, x) => v.tram(coat, x, coat === 'cream' ? 60 : -60));
 
 /** Fisherman's Wharf: crab pots, sea lions, sourdough, and the first streetcar of the day. */
 export const WHARF: Place = {
@@ -296,7 +291,7 @@ export const WHARF: Place = {
     name: 'DAWN',
     sky: [0x586ba6, 0x9088bb, 0xd2a2bd, 0xf3bdb2, 0xfce0c4],
     light: [0.9, 0.81, 0.87], lift: [0.03, 0.016, 0.045], haze: 0xe4b3b7, fog: [0.46, 0.34, 0.2, 0.06],
-    sun: [0.62, 0.95, 13, 0.55], sunColor: 0xffe9cd, halo: 0xffc3b0, moon: [0.16, 0.24, 11, 0.45], stars: 0.2,
+    sun: [0.74, 0.95, 13, 0.55], sunColor: 0xffe9cd, halo: 0xffc3b0, moon: [0.16, 0.24, 11, 0.45], stars: 0.2,
     windows: 0.4, neon: 0.6, lamps: 0.6, water: 0x57628f, glint: 0xffe2d2, sparkle: 0.7,
     cloud: [0.98, 0.8, 0.88], clouds: 0.8, hero: [1.0, 0.95, 0.98], rim: [0.07, 0.03, 0.05], night: 0.25, ground: [66, 64, 40],
   },

@@ -111,7 +111,7 @@ export class Phone {
     };
     this.effects = new Effects({
       session, hud, camera, progress: this.progress, audio: mute(), animator: new Proxy({ downAgain: () => false } as Record<string | symbol, unknown>, { get: (o, k) => o[k] ?? mute() }), leap: mute(), pose: mute(), world: { props: { cheer: () => {} } },
-      particles: { family: () => [], emit: () => {} }, stop: () => {}, say: () => {}, over: () => {}, live: () => true, buzz: () => {}, calm: () => false,
+      particles: { family: () => [], emit: () => {}, rings: mute() }, stop: () => {}, say: () => {}, over: () => {}, live: () => true, buzz: () => {}, calm: () => false,
     } as unknown as Stagehands);
     session.listener = this.effects;
     // From now on it knows how large it is.
@@ -139,7 +139,7 @@ export class Phone {
 
   /** The ride is over: it is written into the book. */
   file(): void {
-    this.progress.check(this.session);
+    this.progress.reward(this.session);
     this.progress.finish(this.session);
   }
 

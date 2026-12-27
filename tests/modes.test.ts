@@ -7,6 +7,7 @@ import { BIG, TINY, textWidth } from '../src/art/Font.ts';
 import { GAME } from '../src/game/GameConfig.ts';
 import type { ModeId } from '../src/game/GameModes.ts';
 import type { Box } from '../src/ui/Menu.ts';
+import type { RideOut } from '../src/rideout/RideOut.ts';
 import type { Shell } from '../src/ui/Screen.ts';
 import { drawAvenue } from '../src/ui/AvenueArt.ts';
 import { besideTitle, titlePlan } from '../src/ui/TitlePlan.ts';
@@ -375,7 +376,8 @@ describe('What is gone', () => {
         }
       };
       walk(new g.TitleScreen(shell), 4, 4);
-      walk(new g.LockerMenu(shell), 9, 9);
+      // Thirteen jackets are the longest of its rows.
+      walk(new g.LockerMenu(shell), 9, 13);
       walk(new g.SettingsMenu(shell), 5, 7);
       walk(new g.Album(shell), 1, 8);
       const session = shell.session;
@@ -415,13 +417,17 @@ describe('What is gone', () => {
         Object.assign(shell.ui, { type: print(BIG), fine: print(TINY) });
         const { session } = shell;
         session.start({ mode: 'endless', stage: 0, seed: 11, stay: false, intro: false, auto: false, best: 0 });
-        Object.assign(session.scoring.stats, { distance: far, score: far * 104, maxSpeed: 52.3, longestJump: 59.6, longestWheelie: far > 200 ? 134 : 0, stars: 140, bestStreak: 57, perfects: 128 });
+        Object.assign(session.scoring.stats, { distance: far, score: far * 104, maxSpeed: 52.3, longestJump: 59.6, longestWheelie: far > 200 ? 134 : 0, stars: 140, bestStreak: 172, perfects: 128 });
+        session.scoring.highest = 10;
         const results = new g.GameOver(shell);
-        results.show({ best: far !== 160, bestBefore: 3 }, far > 2000 ? [...shell.progress.goals] : [], 'CAME DOWN IN THE GAP');
+        const place = { stage: 3, words: 'BEST JUMP 103 M', by: '5 M SHORT', beaten: false };
+        results.show({ best: far !== 160 && far !== 2160, bestBefore: 3, points: far === 2160 ? 1234567 : 0, today: far === 160, place }, far > 2000 ? [...shell.progress.goals] : [], 'CAME DOWN IN THE GAP');
         // News take turns, so it is looked at for a while.
         for (let i = 0; i < 12; i++) {
           said = [];
           show(results, 1.3);
+          // The first thing in the small print is what all the multiplying was for.
+          if (i > 1) expect(said.find((a) => ['SCORE', 'TOP SPEED', 'STARS'].includes(a.text))?.text ?? 'SCORE', `${w}x${h}`).toBe('SCORE');
           for (const a of said) {
             expect(a.x0, `${a.text} at ${w}x${h}`).toBeGreaterThanOrEqual(0);
             expect(a.x1, `${a.text} at ${w}x${h}`).toBeLessThanOrEqual(w);
@@ -430,6 +436,21 @@ describe('What is gone', () => {
         }
       }
     }
+  });
+
+  it('takes a tap on MENU at its word, unless the thumb has never stopped tapping since the ride', () => {
+    const { shell, done } = hold(g);
+    shell.session.start({ mode: 'endless', seed: 1, stage: 0, stay: false, intro: false, auto: false, best: 0 });
+    const tap = (after: number, pumping: boolean): string => {
+      const results = new g.GameOver(shell);
+      results.show({ best: false, bestBefore: 0, points: 0, today: false }, [], 'LANDED UPHILL');
+      Object.assign(shell, { pumping });
+      results.draw(shell.ui, after);
+      done.length = 0;
+      results.tap('quit');
+      return done.join();
+    };
+    expect([tap(0.5, false), tap(0.5, true), tap(1.3, true)]).toEqual(['quit', 'again', 'quit']);
   });
 
   it('leaves the book alone, and whoever was there last begins with the first choice', () => {
@@ -490,7 +511,82 @@ describe('Trophies and the locker', () => {
   });
 
   it('say what to do, and what was done, in one line on the narrowest phone', () => {
-    for (const goal of g.GOALS.filter(g.winnable)) for (const line of [goal.how, goal.did ?? goal.how]) expect(textWidth(TINY, line), line).toBeLessThanOrEqual(145);
+    for (const goal of g.STEPS.filter(g.winnable)) for (const line of [goal.how, goal.did ?? goal.how]) expect(textWidth(TINY, line), line).toBeLessThanOrEqual(145);
+    // And the number in the words is the one that counts.
+    for (const goal of g.STEPS.filter((x) => g.winnable(x) && !x.only)) {
+      for (const line of [goal.how, goal.did ?? goal.how]) expect(Number((/[\d,]+/.exec(line)?.[0] ?? String(goal.need)).replace(/,/g, '')), line).toBe(goal.need);
+    }
+  });
+
+  it('go on after the first step, for the same trophy: one step at a time, each further than the last', () => {
+    const { store, p } = book({ haul: 5 });
+    const haul = g.goalById('haul')!;
+    expect(haul.more!.length).toBe(4);
+    // Whoever had it before there was more to it has the first step, and not one trophy more or less on the shelf.
+    expect(p.step(haul)).toMatchObject({ done: 1, now: { id: 'haul#2', name: 'LONG HAUL' } });
+    expect(p.goals).toHaveLength(43);
+    const ride = (metres: number): string[] => {
+      const s = new g.Session();
+      s.start({ mode: 'endless', seed: 1, stage: 0, stay: false, intro: false, auto: false, best: 0 });
+      s.touched = true;
+      s.scoring.stats.longestJump = metres;
+      p.begin();
+      // What it takes now is told from where the last step ended.
+      expect(p.progress(p.step(haul).now, s).share).toBeLessThanOrEqual(1);
+      return p.reward(s).map((x) => x.id);
+    };
+    expect(ride(69)).toEqual([]);
+    expect(p.progress(p.step(haul).now)).toMatchObject({ share: 0.8, words: '69 OF 70 M' });
+    expect(ride(72)).toEqual(['haul#2']);
+    expect(ride(72)).toEqual([]);
+    expect(ride(78)).toEqual(['haul#3']);
+    // Two in one jump: the second is done, and comes with the next ride.
+    expect(ride(90)).toEqual(['haul#4']);
+    expect(p.progress(p.step(haul).now).words).toBe('DONE, AND ON ITS WAY');
+    expect(ride(10)).toEqual(['haul#5']);
+    expect(ride(10)).toEqual([]);
+    expect(p.step(haul)).toMatchObject({ done: 5, now: { id: 'haul#5' } });
+    expect(store.data.goals.haul).toBe(5);
+    for (const goal of g.GOALS) {
+      const needs = [goal.need, ...(goal.more ?? []).map(([need]) => need)];
+      expect([...needs].sort((a, b) => a - b), goal.id).toEqual(needs);
+      // What adds up over all the rides has up to seven, a feat has five: more of them would be small change.
+      expect(needs.length, goal.id).toBeLessThanOrEqual(/totals|route:/.test(goal.at.toString()) ? 7 : 5);
+    }
+  });
+
+  it('always have one that is the nearest', () => {
+    const { p } = book({});
+    const s = new g.Session();
+    s.start({ mode: 'endless', seed: 1, stage: 0, stay: false, intro: false, auto: false, best: 0 });
+    Object.assign(s.scoring.stats, { distance: 900, longestJump: 61, maxSpeed: 40, flips: 0 });
+    const near = p.nearest(s)!;
+    expect(near.goal.id).toBe('haul');
+    for (const goal of g.STEPS.filter(g.winnable)) if (!goal.of && !goal.only && !goal.luck) expect(p.progress(goal, s).share, goal.id).toBeLessThanOrEqual(near.share);
+  });
+
+  it('name another one after every ride, unless this ride has brought the same one a good piece closer, and never one that is up to luck', () => {
+    const { store, p } = book({});
+    const s = new g.Session();
+    s.start({ mode: 'endless', seed: 1, stage: 0, stay: false, intro: false, auto: false, best: 0 });
+    Object.assign(s.scoring.stats, { distance: 900, longestJump: 61, maxSpeed: 40, bestStreak: 3 });
+    // Nearly there, and nobody can go and look for cars.
+    store.data.totals.taxis = 5.9;
+    const next = (): string => {
+      const near = p.nearest(s)!;
+      p.name(near);
+      return near.goal.id;
+    };
+    const named = [next(), next(), next(), next(), next()];
+    expect(named[0]).toBe('haul');
+    for (let i = 1; i < named.length; i++) expect(named.slice(Math.max(0, i - 3), i)).not.toContain(named[i]);
+    expect(named).not.toContain('taxi');
+    expect(Object.keys(store.data.named)).toHaveLength(3);
+    // Half of the way in one go: that one again.
+    store.data.named = { haul: 0.8 };
+    expect(next()).toBe('haul');
+    store.data.named = { haul: 0.9 };
+    expect(next()).not.toBe('haul');
   });
 
   it('put a star on the locker until somebody has looked at what is new', () => {
@@ -563,7 +659,8 @@ describe('Trophies and the locker', () => {
     const gone = g.GOALS.filter((x) => !g.winnable(x)).map((x) => x.id);
     expect(gone).toEqual(['park', 'harlem', 'midnight', 'balance', 'coffee', 'stars']);
     expect(p.goals.map((x) => x.id)).toEqual(g.GOALS.map((x) => x.id).filter((id) => !gone.includes(id)));
-    expect(p.goals).toHaveLength(30);
+    // Thirty, a color from each of the seven hosts of New York, and six second and third steps there.
+    expect(p.goals).toHaveLength(43);
   });
 
   it('take nothing from anybody', () => {
@@ -587,19 +684,68 @@ describe('Trophies and the locker', () => {
     }
   });
 
-  it('can be won in New York, all eight of them', () => {
+  it('can be won in New York, all of them', () => {
     const { store, p } = book({});
     const won = new Map<string, number>();
-    for (let n = 1; n <= 40 && won.size < 8; n++) {
+    const all = g.GOALS.filter((x) => x.only?.includes('rideout')).map((x) => x.id);
+    for (let n = 1; n <= 40 && won.size < all.length; n++) {
       const { goals } = p.rideOut(rideOut(SKILLS.perfect!, n * 31, store.data.evening.open).ride);
       for (const x of goals) won.set(x.id, n);
     }
-    expect([...won.keys()].sort()).toEqual(g.GOALS.filter((x) => x.only?.includes('rideout')).map((x) => x.id).sort());
+    expect([...won.keys()].sort()).toEqual(all.sort());
     // The first one is for being there, and the last ones take a while.
     expect(won.get('river')).toBe(1);
     expect(Math.max(...won.values())).toBeGreaterThan(3);
     expect(store.data.fresh).toEqual(expect.arrayContaining(['jacket:rain', 'jacket:satin', 'jacket:baker', 'jacket:grape', 'bag:mail', 'bag:plum', 'bag:linzer', 'bike:lime', 'bike:boardwalk']));
     expect(store.data.goals).not.toHaveProperty('kilometre');
+  });
+
+  it('bring the color of whoever has been beaten on an evening of their own, once, and it can be put on right there', () => {
+    const { shell, store, lines, show } = hold(g, { evening: { open: 7, best: 0 }, goals: Object.fromEntries(g.GOALS.filter((x) => !x.id.startsWith('host-')).map((x) => [x.id, 1])) });
+    const { progress } = shell;
+    let seed = 1;
+    const ride = (made: boolean): RideOut => {
+      for (; ; seed++) {
+        const r = rideOut(made ? SKILLS.perfect! : SKILLS.beginner!, seed, 7).ride;
+        if (r.made === made) return r;
+      }
+    };
+    // Whoever comes in behind her gets nothing, wherever that is.
+    expect(progress.rideOut(ride(false)).goals).toEqual([]);
+    const won = ride(true);
+    const outcome = progress.rideOut(won);
+    expect(outcome.goals.map((x) => x.name)).toEqual(["NANA'S EVENING"]);
+    expect(progress.gifts(outcome.goals[0]!).map((i) => i.name)).toEqual(['CARDIGAN']);
+    Object.assign(shell, { tour: won });
+    const river = new g.AtTheRiver(shell);
+    river.show(outcome);
+    const wear = show(river).find((o) => o.id === 'wear')!;
+    // As large as a thumb needs it, and not on top of one of the buttons.
+    expect(Math.min(wear.w, wear.h)).toBeGreaterThanOrEqual(26);
+    for (const o of show(river)) if (o.id !== 'wear') expect(o.y, o.id).toBeGreaterThanOrEqual(wear.y + wear.h);
+    expect(lines).toContain('WEAR');
+    river.tap('wear');
+    expect(store.data.look.jacket).toBe('cardigan');
+    expect(store.data.fresh).not.toContain('jacket:cardigan');
+    lines.length = 0;
+    show(river);
+    expect(lines).not.toContain('WEAR');
+    // Once is enough.
+    expect(progress.rideOut(ride(true)).goals).toEqual([]);
+    // Whatever else he has won with it, that is the first thing the board shows.
+    const all = hold(g, { evening: { open: 7, best: 0 } }).shell.progress.rideOut(won).goals;
+    expect(all.length).toBeGreaterThan(1);
+    expect(all[0]!.name).toBe("NANA'S EVENING");
+  });
+
+  it('know who has been beaten by somebody who got further before there was anything for it', () => {
+    const { p, store } = (() => {
+      const kept = new g.Storage(memory({ evening: { open: 9, best: 0 }, outs: { knocked: 4, held: 5 } }));
+      return { store: kept, p: new g.Progression(kept) };
+    })();
+    expect(Object.keys(store.data.goals).filter((id) => id.startsWith('host-')).sort()).toEqual(['host-kid1', 'host-nana']);
+    expect(p.progress(g.goalById('river2')!).words).toBe('8 OF 12');
+    expect(store.data.outs).toEqual({ knocked: 4, held: 5, rides: 0, off: 0, steals: 0, wheel: 0 });
   });
 
   it('are not given away there: somebody who only steers wins some of them, and none for which one has to lift a hand or a wheel', () => {
@@ -615,8 +761,18 @@ describe('Trophies and the locker', () => {
   it('do not have to be earned again by somebody who had done it before they were there', () => {
     const store = new g.Storage(memory({ goals: { courier1: 5 }, missions: { rideout: { medal: 2, best: 4 } }, peaks: { longestJump: 103 } }));
     const p = new g.Progression(store);
-    expect(Object.keys(store.data.goals).sort()).toEqual(['courier1', 'haul', 'river']);
+    expect(Object.keys(store.data.goals).sort()).toEqual(['courier1', 'river']);
     // The raincoat was in the locker already.
+    expect(store.data.fresh).toEqual([]);
+    // A jump of 103 m is as good as all five steps. They come one after the other, with whatever ride is the next one.
+    const next = Array.from({ length: 6 }, () => {
+      const s = new g.Session();
+      s.start({ mode: 'endless', seed: 1, stage: 0, stay: false, intro: false, auto: false, best: 0 });
+      s.touched = true;
+      p.begin();
+      return p.reward(s).map((x) => x.id);
+    });
+    expect(next).toEqual([['haul'], ['haul#2'], ['haul#3'], ['haul#4'], ['haul#5'], []]);
     expect(store.data.fresh).toEqual(['wheels:mag', 'bag:canvas']);
     expect(p.rideOut(rideOut(SKILLS.good!, 3).ride).goals.map((x) => x.id)).not.toContain('river');
     expect(store.data.goals.courier1).toBe(5);
@@ -632,12 +788,20 @@ describe('Trophies and the locker', () => {
     }, 60_000);
 
     it('come one after the other: a few with the first ride, and then there is always another one not far away', () => {
-      /** For each of them, from one ride to another. */
-      const between = (a: number, b: number): number => lives.reduce((sum, rides) => sum + rides.slice(a - 1, b).flatMap((r) => r.won).length, 0) / lives.length;
-      expect(between(1, 1)).toBeGreaterThanOrEqual(3);
-      // Five or six for this thumb, which rides longer than most on their first ride.
-      expect(between(1, 1)).toBeLessThanOrEqual(6);
-      for (const [a, b] of [[2, 9], [10, 17], [18, 25]] as const) expect(between(a, b), `rides ${a} to ${b}`).toBeGreaterThan(1.2);
+      /** For each of them, from one ride to another. Further steps of a trophy that hangs there already are counted only `all` in all. */
+      const between = (a: number, b: number, all = true): number => lives.reduce((sum, rides) => sum + rides.slice(a - 1, b).flatMap((r) => r.won).filter((id) => all || !id.includes('#')).length, 0) / lives.length;
+      expect(between(1, 1, false)).toBeGreaterThanOrEqual(2);
+      // The page holds three. What there would be beyond that comes with the rides after it.
+      for (const rides of lives) {
+        for (const { won } of rides) {
+          expect(won.length).toBeLessThanOrEqual(3);
+          expect(new Set(won.map((id) => id.split('#')[0])).size).toBe(won.length);
+        }
+        expect(rides.filter((r) => r.won.length).length).toBeGreaterThanOrEqual(20);
+      }
+      // The shelf fills with first steps in the first dozen of rides, and after that it is the further ones.
+      for (const [a, b] of [[2, 9], [10, 17], [18, 25]] as const) expect(between(a, b), `rides ${a} to ${b}`).toBeGreaterThan(6);
+      expect(between(2, 17, false)).toBeGreaterThan(2.4);
     });
 
     it('ask for a jump that one makes now and then', () => {
@@ -645,6 +809,29 @@ describe('Trophies and the locker', () => {
       expect(far).toBeGreaterThanOrEqual(1);
       expect(far).toBeLessThanOrEqual(40);
     });
+  });
+
+  it('leave room for a good day: the best ride of it, and more of something than ever before', () => {
+    const { store, p } = book({});
+    const ride = (distance: number, bestStreak: number): { today: boolean; row: boolean } => {
+      const s = new g.Session();
+      s.start({ mode: 'endless', seed: 1, stage: 0, stay: false, intro: false, auto: false, best: p.bestFor('endless') });
+      Object.assign(s.scoring.stats, { distance, bestStreak });
+      p.begin();
+      p.check(s);
+      // It is filed when the window is hidden, too, and once more at its end.
+      p.finish(s);
+      return { today: p.finish(s).today, row: p.record('bestStreak', bestStreak) };
+    };
+    // The first ride of all is nothing to compare with.
+    expect(ride(3000, 12)).toEqual({ today: false, row: false });
+    expect(ride(2000, 13)).toEqual({ today: false, row: true });
+    expect(ride(3500, 13)).toEqual({ today: true, row: false });
+    store.data.today.day = '1999-01-01';
+    expect(ride(900, 5)).toEqual({ today: false, row: false });
+    expect(ride(1000, 5)).toEqual({ today: true, row: false });
+    expect(store.data.today.distance).toBe(1000);
+    expect(store.data.rides).toBe(5);
   });
 
   it('do not count a ride on the hills for New York, or the other way round', () => {

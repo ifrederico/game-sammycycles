@@ -11,6 +11,10 @@ import type { Hour } from '../rendering/Lighting.ts';
 export const PX = 44;
 /** Metres from the camera to Sammy's back wheel at an easy pace. */
 export const BACK = 6;
+/** `back`: how far the camera is from him, `size`: how large he is there. Whoever has come in first is seen from further away and higher up: he rides alone against the sun, and there is room for the whole crew below him. */
+const NEAR = { back: BACK, size: 1 };
+const AFAR = { back: 11, size: 0.8 };
+export const cameraOf = (s: Pick<Scene, 'phase' | 'place'>): Readonly<typeof NEAR> => (s.place === 1 && (s.phase === 'home' || s.phase === 'over') ? AFAR : NEAR);
 /** Art pixels per metre of house fronts and everything else that is only ever seen from further away. As on the other streets. */
 export const WALL_PX = 12;
 
@@ -48,6 +52,10 @@ export const PAVEMENT = 4.5;
 /** Sammy, and the eleven in front of him. `kid1` to `kid4` are the same drawing in four outfits. */
 export const RIDERS = ['sammy', 'kid1', 'kid2', 'kid3', 'kid4', 'boom', 'nana', 'hotdog', 'liberty', 'suit', 'chef', 'turbo'] as const;
 export type RiderId = (typeof RIDERS)[number];
+/** Who is who, once, when he comes alongside for the first time. */
+export const CREW: Readonly<Record<Exclude<RiderId, 'sammy'>, string>> = {
+  kid1: 'JUNIOR', kid2: 'MO', kid3: 'ACE', kid4: 'BEANS', boom: 'BIG SOUND', nana: 'NANA', hotdog: 'FRANK', liberty: 'LIBERTY', suit: 'MR. WALL', chef: 'CHEF', turbo: 'TURBO',
+};
 
 /**
  * Drawings of a rider from behind, and how many of each. L and R are the left and right of the picture.
@@ -56,9 +64,10 @@ export type RiderId = (typeof RIDERS)[number];
  * - `wheel`: on the back wheel: coming up, balanced, too far. `trick`: what somebody does up there who has it well in hand, two drawings to swing between.
  * - `swing*`: winds up, strikes out to that side, follows through. `hit*`: knocked towards that side.
  * - `fall`: off the bike, the bike apart from him. `sit`: on the road with the bike beside him, dizzy. `cheer`: an arm in the air.
+ * - `wobble`: hardly any balance left: the bars go to and fro, and a foot has come off its pedal.
  * - `eat`: has caught a linzer, and nothing else matters. `wait`: at the red light, one foot on the road, and the small thing that is his. See `Wait.ts`.
  */
-export const POSES = { ride: 8, coast: 2, leanL: 2, leanR: 2, wheel: 3, trick: 2, swingL: 3, swingR: 3, hitL: 2, hitR: 2, fall: 4, sit: 2, cheer: 2, eat: 2, wait: 2 } as const;
+export const POSES = { ride: 8, coast: 2, leanL: 2, leanR: 2, wheel: 3, trick: 2, swingL: 3, swingR: 3, hitL: 2, hitR: 2, fall: 4, sit: 2, cheer: 2, eat: 2, wait: 2, wobble: 2 } as const;
 export type PoseId = keyof typeof POSES;
 /** Name of a drawing in the sheet. Its anchor is where the back wheel stands on the road. Sammy himself is drawn afresh every frame. */
 export const riderSprite = (who: Exclude<RiderId, 'sammy'>, pose: PoseId, n: number): string => `ro-${who}-${pose}-${n}`;
@@ -94,13 +103,19 @@ export interface Rider {
   wear: number;
   /** 0..1, what is left of the balance. */
   balance: number;
+  /** Hardly any: he wobbles, and one more blow is likely to be the last one. */
+  readonly shaky?: boolean;
   /** Seconds left in which nothing can hurt him; he blinks. */
   safe: number;
   boosting: boolean;
   /** How he takes the last blow: as long as that lasts he looks like this, whatever else he does. */
   readonly shows?: Look | null;
+  /** The how manyth he has come in, 0: not yet. */
+  readonly home?: number;
   /** What he does at the red light, until he has seen that it is green: a foot on the road, or both on the pedals on purpose, rolling a little or not at all. */
   readonly waits?: 'foot' | 'rolls' | 'stands' | null;
+  /** And that he answers somebody there: right now, and not when it is his turn, he does the small thing that is his. */
+  readonly nods?: boolean;
 }
 
 /** One of somebody's drawings, and which of the small things is stuck to his face or goes round over his head: so many pixels above the road, and so much larger than usual. */
@@ -129,6 +144,8 @@ export const pickSprite = (w: WeaponId): string => `ro-pick-${w}`;
 /** Thrown, in the air: the balloon wobbles (4 drawings, 10 a second), the linzer turns (8, 16 a second). Anchored in the middle. */
 export const flySprite = (w: 'balloon' | 'linzer', n: number): string => `ro-fly-${w}-${n}`;
 
+/** Radians at which the five drawings point, from the right and against the clock. */
+export const ANGLES = [2.25, 0.7, 0.87, 0, -0.87] as const;
 /** Where the grip of a weapon is, in pixels from the anchor of the rider (x to the right, y up), which of its drawings fits, and whether it is behind the rider. */
 export interface Hand {
   readonly x: number;
@@ -136,6 +153,8 @@ export interface Hand {
   readonly k: 0 | 1 | 2 | 3 | 4;
   readonly flip: boolean;
   readonly behind: boolean;
+  /** Radians it is turned from there, against the clock, while it is on its way from one drawing to the next. */
+  readonly turn?: number | undefined;
 }
 
 // ------------------------------------------------------------------ what else is on the street
@@ -256,7 +275,14 @@ export interface Scene {
 export type Happening =
   | { kind: 'go' | 'steal' | 'dry' | 'land' | 'finish' }
   | { kind: 'swing'; who: RiderId; weapon: WeaponId | null }
-  | { kind: 'hit'; who: RiderId; by: RiderId; weapon: WeaponId | null; x: number; z: number; side: -1 | 1 }
+  /** `quicker`: Sammy has struck somebody whose hand was up already. */
+  | { kind: 'hit'; who: RiderId; by: RiderId; weapon: WeaponId | null; x: number; z: number; side: -1 | 1; quicker?: boolean }
+  /** A swing at thin air. It costs whoever it was some speed, and his hand is back later. */
+  | { kind: 'miss'; who: RiderId }
+  /** One of the others has caught Sammy in mid-swing, and has taken it out of his hand. */
+  | { kind: 'snatch'; who: RiderId; weapon: WeaponId }
+  /** Whoever Sammy has knocked off has slid into the next one and taken him along. Told once, when it is over: so many of them, the first one counted. */
+  | { kind: 'bowl'; riders: number }
   | { kind: 'fall'; who: RiderId; x: number; z: number }
   | { kind: 'pick'; weapon: WeaponId }
   | { kind: 'broke'; weapon: WeaponId }
@@ -265,13 +291,15 @@ export type Happening =
   | { kind: 'crumbs'; x: number; y: number; z: number }
   /** Somebody rides through a puddle, or a balloon bursts: on somebody, or without `who` on the road or a car. */
   | { kind: 'splash'; x: number; z: number; who?: RiderId; of?: 'puddle' | 'balloon' }
-  /** Anybody runs into a car or something on the road. Once, however long they stay together. */
-  | { kind: 'bump'; car: CarId | ThingId; x: number; z: number; who?: RiderId }
+  /** Anybody runs into a car or something on the road. Once, however long they stay together. `v`: metres per second the car goes on with. `crash`: straight into the back of it or into its open door, and off the bicycle: Sammy only. */
+  | { kind: 'bump'; car: CarId | ThingId; x: number; z: number; who?: RiderId; v?: number; crash?: true }
   | { kind: 'close'; x: number }
   | { kind: 'door'; x: number; z: number }
   | { kind: 'horn'; car: CarId; x: number }
   /** Somebody comes up from behind and rings, so that nobody is ever hit out of nowhere. */
   | { kind: 'bell'; who: RiderId }
+  /** Pushes at the red light, where a push does nothing but raise some dust. */
+  | { kind: 'rev'; who: RiderId }
   | { kind: 'jump'; metres: number }
   | { kind: 'wheel'; up: boolean; metres: number }
   /** Everybody around him is up on the back wheel, too. */
@@ -299,6 +327,8 @@ export interface Jut {
   readonly up: number;
   /** Mirrored on the right side. What carries letters is not: its anchor is then moved to the other edge. */
   readonly flip?: boolean;
+  /** `[k, n]`: only on the house number `k` of every `n` of its kind on that side, or one would read the same sign every five seconds. */
+  readonly nth?: readonly [number, number];
 }
 
 /**

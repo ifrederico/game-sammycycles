@@ -1,5 +1,5 @@
 import { clamp } from '../../utils/Math.ts';
-import { AFTER, BEFORE, type Course } from '../Contract.ts';
+import { AFTER, BACK, BEFORE, type Course } from '../Contract.ts';
 
 /** Metres one can see, and the nearest metre in front of the camera that is ever drawn. */
 export const SIGHT = 260;
@@ -9,6 +9,8 @@ const NEAR = 1.2;
 /** The road is measured this often between the camera and the end of sight, each time a little further on. */
 const STEPS = 190;
 const GROW = Math.pow(END / NEAR, 1 / (STEPS - 1));
+/** How much of their growth is taken from them. */
+export const TAMED = 0.88;
 /** Rows a picture may have. */
 export const ROWS = 1200;
 const Z0 = -BEFORE - 60;
@@ -28,6 +30,8 @@ export class Lens {
   z = -6;
   /** Metres to Sammy. */
   gap = 6;
+  /** 0: everybody is as large as he is far away. 1: see `grown`. */
+  tame = 0;
   /** For each row of the picture: metres along the street, or -1 where there is no road. */
   readonly rowZ = new Float64Array(ROWS);
   /** First row that shows road. */
@@ -122,11 +126,22 @@ export class Lens {
   }
 
   /**
-   * Who falls back swings out to the side in the picture, so that nobody passes right before the lens. In the rules he rides on
-   * straight, and as long as he can be hit he is where they say: an arm reaches a metre and a half back. */
-  aside(x: number, z: number): number {
-    const late = clamp((this.gap - 1.5 - (z - this.z)) / 1.7, 0, 1.3);
-    return x + (x < this.x ? -1 : 1) * late * late * 2.6;
+   * And of somebody who stands there. When Sammy has won, the others come in behind him, nearer to us, and as large as they would be there they were what one looks at:
+   * so they grow only a little. The road under them is where it is.
+   */
+  grown(z: number): number {
+    const k = this.scale(z);
+    const near = this.gap / Math.max(0.2, z - this.z);
+    return this.tame > 0 && near > 1 ? k * near ** (-TAMED * this.tame) : k;
+  }
+
+  /**
+   * Who falls back swings out to the side in the picture, so that nobody passes right before the lens: so many metres. In the rules he rides on
+   * straight, and as long as he can be hit he is where they say: an arm reaches a metre and a half back.
+   */
+  wide(z: number): number {
+    const late = clamp((Math.min(BACK, this.gap) - 1.5 - (z - this.z)) / 1.7, 0, 1.3);
+    return late * late * 2.6;
   }
 
   X(x: number, z: number): number {
@@ -138,9 +153,10 @@ export class Lens {
     return this.horizon + (this.y - this.rise(z) - y) * this.scale(z);
   }
 
-  /** Where something `far` away has to hang across the street to be seen in the very column of a point that is nearer or further. */
-  across(x: number, z: number, far: number): number {
-    return (this.X(x, z) - this.cx) / this.scale(far) - this.drift(far) + this.x;
+  /** Where something at `z` has to hang to be seen at that very point of the picture. */
+  behind(X: number, Y: number, z: number): { x: number; y: number; z: number } {
+    const k = this.scale(z);
+    return { x: (X - this.cx) / k - this.drift(z) + this.x, y: this.y - this.rise(z) - (Y - this.horizon) / k, z };
   }
 
   /** Pixels a wall at `x` moves to the side per metre of street. */
