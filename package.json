@@ -2,6 +2,7 @@
   "name": "sammy-cycles",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "description": "A pixel-art bicycle game with two rides. Fly over the hills of San Francisco with one button, or ride out through New York with twelve bikes and a baguette.",
   "type": "module",
   "engines": {

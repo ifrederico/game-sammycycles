@@ -276,3 +276,8 @@ plays on without it.
   Firefox and WebKit, the engine of Safari; an earlier version also in Safari on a simulated iPhone, and for iOS 15 in a browser without
   everything that came later. Speed was measured on a simulated phone only.
 - On an iPhone, full screen means *Share → Add to Home Screen*.
+
+## License
+
+The code is free to use under the [MIT License](LICENSE). Sammy, the name, the art, the sounds and the music are not part of that, and all rights to them are reserved:
+[LICENSE-ART.md](LICENSE-ART.md) says which files these are and what you may do with them.

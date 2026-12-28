@@ -5,7 +5,7 @@
 ## Where it stands
 
 - Finished and playable: a pixel-art bicycle game for the browser with two rides, **The Hills** (San Francisco) and **The Ride Out** (New York).
-- `main` is the version on the public page: https://claude.ai/artifact/Lsy1dyaYu5yp1tMfW9ZpY3 (version `1798384318-9a59`). The private preview, https://claude.ai/artifact/YZ47c8pZZD81poEThZZAuf, has the same files.
+- `main` is the version on the public page: https://claude.ai/artifact/Lsy1dyaYu5yp1tMfW9ZpY3.
 - Checked: 856 tests, 89 browser checks, a short start in Firefox and in Safari's engine. **Not** checked: a real phone, and the sound by ear.
 - Two fresh critics gave each ride 8.5 of 10. Most of what they listed was repaired afterwards, and nobody has scored it again.
 - One repair is started but not in the game: the finish in New York in nearly square windows (`docs/near-square-windows.patch`, steps in `TODO.md`).
@@ -46,10 +46,9 @@ node tools/browser-check.ts          # needs the dev server; the part "offline" 
 
 1. `npm run build`, then all the checks above.
 2. `python3 tools/page-copy.py <project> <last copy> <new folder> <list.json>` makes the copy for claude.ai (without the web app manifest) and lists what has changed and what has gone.
-3. Upload that list to the page from the Claude session that owns it. Players keep their records and reload once.
+3. The owner uploads that list to the page. Players keep their records and reload once.
 
 ## Good to know
 
+- The code is MIT. Sammy, the name, the art, the sounds and the music are not: see `LICENSE-ART.md`.
 - "Sammy needs WebGL 2" on a Mac that could do it before: the browser has switched its graphics off after heavy load. Quit it and open it again.
-- `.safekeeping/` (only on the owner's Mac, not in the repository) holds older versions, among them the one from before this update: `project-before-2026-12-27.tgz`.
-- The last rounds were made by many agents at once, and that used up a week's limit. What is left is small: one agent at a time will do.
